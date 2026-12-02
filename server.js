@@ -149,7 +149,7 @@ async function api(req, res, url) {
     return sendJson(res, 200, { profile });
   }
 
-  const publicProfileMatch = url.pathname.match(/^\\/api\\/profiles\\/(\\d{1,16})$/);
+  const publicProfileMatch = url.pathname.match(/^\/api\/profiles\/(\d{1,16})$/);
   if (req.method === 'GET' && publicProfileMatch) {
     const profiles = await readJsonFile(PROFILES_FILE, {});
     return sendJson(res, 200, { userId: publicProfileMatch[1], profile: profiles[publicProfileMatch[1]] || null });
@@ -162,7 +162,7 @@ async function api(req, res, url) {
 
   if (req.method === 'POST' && url.pathname === '/api/blocks') {
     const body = await readBody(req), target = String(body.userId || '');
-    if (!/^\\d{1,16}$/.test(target) || target === user.id || typeof body.blocked !== 'boolean') return sendJson(res, 400, { error: 'Некорректный игрок' });
+    if (!/^\d{1,16}$/.test(target) || target === user.id || typeof body.blocked !== 'boolean') return sendJson(res, 400, { error: 'Некорректный игрок' });
     const blocks = await readJsonFile(BLOCKS_FILE, {}), users = new Set(blocks[user.id] || []);
     if (body.blocked) users.add(target); else users.delete(target);
     blocks[user.id] = [...users];
@@ -170,7 +170,7 @@ async function api(req, res, url) {
     return sendJson(res, 200, { users: blocks[user.id] });
   }
 
-  const reportMatch = url.pathname.match(/^\\/api\\/chat\\/([\\w-]+)\\/report$/);
+  const reportMatch = url.pathname.match(/^\/api\/chat\/([\w-]+)\/report$/);
   if (req.method === 'POST' && reportMatch) {
     const messages = await readJsonFile(CHAT_FILE, []), message = messages.find(item => item.id === reportMatch[1]);
     if (!message) return sendJson(res, 404, { error: 'Сообщение уже недоступно' });
