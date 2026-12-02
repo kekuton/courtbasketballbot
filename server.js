@@ -8,6 +8,9 @@ const DATA_DIR = path.resolve(process.env.COURT_DATA_DIR || path.join(ROOT, 'dat
 const DATA_FILE = path.join(DATA_DIR, 'games.json');
 const CHAT_FILE = path.join(DATA_DIR, 'chat-messages.json');
 const NOTIFICATIONS_FILE = path.join(DATA_DIR, 'notifications.json');
+const PROFILES_FILE = path.join(DATA_DIR, 'profiles.json');
+const BLOCKS_FILE = path.join(DATA_DIR, 'chat-blocks.json');
+const REPORTS_FILE = path.join(DATA_DIR, 'chat-reports.json');
 const PORT = Number(process.env.PORT || 8080);
 const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
 const MAX_AUTH_AGE = 12 * 60 * 60;
@@ -102,8 +105,9 @@ async function api(req, res, url) {
   catch (error) { return sendJson(res, error.status || 401, { error: error.message }); }
 
   if (req.method === 'GET' && url.pathname === '/api/chat') {
-    const messages = await readJsonFile(CHAT_FILE, []);
-    return sendJson(res, 200, { messages: messages.slice(-100) });
+    const messages = await readJsonFile(CHAT_FILE, []), blocks = await readJsonFile(BLOCKS_FILE, {});
+    const blockedUsers = new Set(blocks[user.id] || []);
+    return sendJson(res, 200, { messages: messages.filter(message => !message.hidden && !blockedUsers.has(message.userId)).slice(-100) });
   }
 
   if (req.method === 'POST' && url.pathname === '/api/chat') {
@@ -115,8 +119,8 @@ async function api(req, res, url) {
     chatRate.set(user.id, now);
     let message;
     const task = writes.then(async () => {
-      const messages = await readJsonFile(CHAT_FILE, []);
-      message = { id: crypto.randomUUID(), userId: user.id, name: user.name, text, createdAt: now };
+      const messages = await readJsonFile(CHAT_FILE, []), profiles = await readJsonFile(PROFILES_FILE, {});
+      message = { id: crypto.randomUUID(), userId: user.id, name: profiles[user.id]?.nickname || user.name, text, createdAt: now };
       messages.push(message);
       await fs.mkdir(DATA_DIR, { recursive: true });
       const temp = `${CHAT_FILE}.${process.pid}.tmp`;
@@ -126,6 +130,58 @@ async function api(req, res, url) {
     writes = task.catch(() => {});
     await task;
     return sendJson(res, 201, { message });
+  }
+
+  if (req.method === 'GET' && url.pathname === '/api/profile') {
+    const profiles = await readJsonFile(PROFILES_FILE, {});
+    return sendJson(res, 200, { profile: profiles[user.id] || null });
+  }
+
+  if (req.method === 'POST' && url.pathname === '/api/profile') {
+    const body = await readBody(req);
+    const profile = { nickname: String(body.nickname || '').trim().slice(0, 32), position: String(body.position || '').slice(0, 40), level: String(body.level || '').slice(0, 24), homeCourt: COURT_IDS.has(body.homeCourt) ? body.homeCourt : '' };
+    const validPositions = new Set(['Любая позиция', 'Разыгрывающий', 'Атакующий защитник', 'Лёгкий форвард', 'Тяжёлый форвард', 'Центровой']);
+    const validLevels = new Set(['Начинающий', 'Любитель', 'Опытный']);
+    if ((profile.position && !validPositions.has(profile.position)) || (profile.level && !validLevels.has(profile.level))) return sendJson(res, 400, { error: 'Проверь данные профиля' });
+    const profiles = await readJsonFile(PROFILES_FILE, {});
+    profiles[user.id] = profile;
+    await saveJsonFile(PROFILES_FILE, profiles);
+    return sendJson(res, 200, { profile });
+  }
+
+  const publicProfileMatch = url.pathname.match(/^\\/api\\/profiles\\/(\\d{1,16})$/);
+  if (req.method === 'GET' && publicProfileMatch) {
+    const profiles = await readJsonFile(PROFILES_FILE, {});
+    return sendJson(res, 200, { userId: publicProfileMatch[1], profile: profiles[publicProfileMatch[1]] || null });
+  }
+
+  if (req.method === 'GET' && url.pathname === '/api/blocks') {
+    const blocks = await readJsonFile(BLOCKS_FILE, {});
+    return sendJson(res, 200, { users: blocks[user.id] || [] });
+  }
+
+  if (req.method === 'POST' && url.pathname === '/api/blocks') {
+    const body = await readBody(req), target = String(body.userId || '');
+    if (!/^\\d{1,16}$/.test(target) || target === user.id || typeof body.blocked !== 'boolean') return sendJson(res, 400, { error: 'Некорректный игрок' });
+    const blocks = await readJsonFile(BLOCKS_FILE, {}), users = new Set(blocks[user.id] || []);
+    if (body.blocked) users.add(target); else users.delete(target);
+    blocks[user.id] = [...users];
+    await saveJsonFile(BLOCKS_FILE, blocks);
+    return sendJson(res, 200, { users: blocks[user.id] });
+  }
+
+  const reportMatch = url.pathname.match(/^\\/api\\/chat\\/([\\w-]+)\\/report$/);
+  if (req.method === 'POST' && reportMatch) {
+    const messages = await readJsonFile(CHAT_FILE, []), message = messages.find(item => item.id === reportMatch[1]);
+    if (!message) return sendJson(res, 404, { error: 'Сообщение уже недоступно' });
+    if (message.userId === user.id) return sendJson(res, 400, { error: 'Нельзя пожаловаться на своё сообщение' });
+    const reports = await readJsonFile(REPORTS_FILE, []);
+    if (reports.some(report => report.messageId === message.id && report.reporterId === user.id)) return sendJson(res, 409, { error: 'Ты уже пожаловался на это сообщение' });
+    reports.push({ messageId: message.id, reporterId: user.id, createdAt: Date.now() });
+    const uniqueReports = new Set(reports.filter(report => report.messageId === message.id).map(report => report.reporterId));
+    if (uniqueReports.size >= 3) message.hidden = true;
+    await Promise.all([saveJsonFile(REPORTS_FILE, reports.slice(-1000)), saveJsonFile(CHAT_FILE, messages)]);
+    return sendJson(res, 200, { hidden: Boolean(message.hidden) });
   }
 
   if (url.pathname === '/api/notifications' && req.method === 'GET') {
