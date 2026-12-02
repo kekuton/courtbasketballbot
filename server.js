@@ -6,13 +6,34 @@ const crypto = require('node:crypto');
 const ROOT = __dirname;
 const DATA_DIR = path.resolve(process.env.COURT_DATA_DIR || path.join(ROOT, 'data'));
 const DATA_FILE = path.join(DATA_DIR, 'games.json');
+const CHAT_FILE = path.join(DATA_DIR, 'chat-messages.json');
+const NOTIFICATIONS_FILE = path.join(DATA_DIR, 'notifications.json');
 const PORT = Number(process.env.PORT || 8080);
 const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
 const MAX_AUTH_AGE = 12 * 60 * 60;
 const COURT_IDS = new Set(['gorky', 'kristall', 'school8', 'school3', 'school11', 'school14', 'school23', 'amurskaya']);
 const FORMATS = new Set(['3×3', '5×5', 'Броски']);
+const COURT_LABELS = { gorky: 'площадка на улице Горького', kristall: 'Дворец спорта «Кристалл»', school8: 'площадка СОШ №8', school3: 'площадка СОШ №3', school11: 'площадка СОШ №11', school14: 'площадка СОШ №14', school23: 'площадка СОШ №23', amurskaya: 'площадка Амурская × Поповича' };
 
 let writes = Promise.resolve();
+const chatRate = new Map();
+let reminderScanRunning = false;
+
+async function readJsonFile(file, fallback) {
+  try { return JSON.parse(await fs.readFile(file, 'utf8')); }
+  catch (error) { if (error.code === 'ENOENT') return fallback; throw error; }
+}
+
+function saveJsonFile(file, value) {
+  const task = writes.then(async () => {
+    await fs.mkdir(DATA_DIR, { recursive: true });
+    const temp = `${file}.${process.pid}.tmp`;
+    await fs.writeFile(temp, JSON.stringify(value, null, 2), { mode: 0o600 });
+    await fs.rename(temp, file);
+  });
+  writes = task.catch(() => {});
+  return task;
+}
 
 async function readGames() {
   try { return JSON.parse(await fs.readFile(DATA_FILE, 'utf8')); }
@@ -80,6 +101,47 @@ async function api(req, res, url) {
   try { user = verifyTelegramInitData(req.headers['x-telegram-init-data']); }
   catch (error) { return sendJson(res, error.status || 401, { error: error.message }); }
 
+  if (req.method === 'GET' && url.pathname === '/api/chat') {
+    const messages = await readJsonFile(CHAT_FILE, []);
+    return sendJson(res, 200, { messages: messages.slice(-100) });
+  }
+
+  if (req.method === 'POST' && url.pathname === '/api/chat') {
+    const body = await readBody(req);
+    const text = String(body.text || '').trim().slice(0, 500);
+    if (!text) return sendJson(res, 400, { error: 'Напиши сообщение' });
+    const now = Date.now(), previous = chatRate.get(user.id) || 0;
+    if (now - previous < 1500) return sendJson(res, 429, { error: 'Не отправляй сообщения так часто' });
+    chatRate.set(user.id, now);
+    let message;
+    const task = writes.then(async () => {
+      const messages = await readJsonFile(CHAT_FILE, []);
+      message = { id: crypto.randomUUID(), userId: user.id, name: user.name, text, createdAt: now };
+      messages.push(message);
+      await fs.mkdir(DATA_DIR, { recursive: true });
+      const temp = `${CHAT_FILE}.${process.pid}.tmp`;
+      await fs.writeFile(temp, JSON.stringify(messages.slice(-200), null, 2), { mode: 0o600 });
+      await fs.rename(temp, CHAT_FILE);
+    });
+    writes = task.catch(() => {});
+    await task;
+    return sendJson(res, 201, { message });
+  }
+
+  if (url.pathname === '/api/notifications' && req.method === 'GET') {
+    const settings = await readJsonFile(NOTIFICATIONS_FILE, {});
+    return sendJson(res, 200, { enabled: Boolean(settings[user.id]?.enabled) });
+  }
+
+  if (url.pathname === '/api/notifications' && req.method === 'POST') {
+    const body = await readBody(req);
+    if (typeof body.enabled !== 'boolean') return sendJson(res, 400, { error: 'Некорректная настройка' });
+    const settings = await readJsonFile(NOTIFICATIONS_FILE, {});
+    settings[user.id] = { ...(settings[user.id] || {}), enabled: body.enabled };
+    await saveJsonFile(NOTIFICATIONS_FILE, settings);
+    return sendJson(res, 200, { enabled: settings[user.id].enabled });
+  }
+
   if (req.method === 'GET' && url.pathname === '/api/games') {
     const games = (await readGames()).filter(game => game.time > Date.now()).sort((a, b) => a.time - b.time).map(cleanGame);
     return sendJson(res, 200, { games, user });
@@ -118,6 +180,47 @@ async function api(req, res, url) {
   return sendJson(res, 404, { error: 'Not found' });
 }
 
+async function sendTelegramMessage(chatId, text) {
+  const response = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ chat_id: chatId, text, disable_web_page_preview: true })
+  });
+  const result = await response.json();
+  if (!response.ok || !result.ok) throw new Error(result.description || 'Telegram sendMessage failed');
+}
+
+async function scanGameReminders() {
+  if (reminderScanRunning || !BOT_TOKEN) return;
+  reminderScanRunning = true;
+  try {
+    const [games, settings] = await Promise.all([readGames(), readJsonFile(NOTIFICATIONS_FILE, {})]);
+    const now = Date.now();
+    let changed = false;
+    for (const [userId, preference] of Object.entries(settings)) {
+      if (!preference.enabled) continue;
+      preference.delivered ||= [];
+      for (const game of games) {
+        const due = game.time - now <= 30 * 60 * 1000 && game.time > now;
+        if (!due || !game.players?.includes(userId) || preference.delivered.includes(game.id)) continue;
+        const minutes = Math.max(1, Math.ceil((game.time - now) / 60_000));
+        const label = COURT_LABELS[game.courtId] || 'площадка COURT';
+        try {
+          await sendTelegramMessage(userId, `🏀 Напоминание: игра ${game.format} начнётся через ${minutes} мин. Место: ${label}.`);
+          preference.delivered.push(game.id);
+          changed = true;
+        } catch (error) {
+          console.warn('COURT reminder delivery failed:', error.message);
+        }
+      }
+    }
+    if (changed) await saveJsonFile(NOTIFICATIONS_FILE, settings);
+  } catch (error) {
+    console.error('COURT reminder scan failed:', error);
+  } finally {
+    reminderScanRunning = false;
+  }
+}
+
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
@@ -138,4 +241,9 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, '0.0.0.0', () => console.log(`COURT server listening on :${PORT}`));
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`COURT server listening on :${PORT}`);
+  scanGameReminders();
+  const reminderTimer = setInterval(scanGameReminders, 60_000);
+  reminderTimer.unref();
+});
