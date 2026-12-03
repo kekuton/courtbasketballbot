@@ -199,8 +199,11 @@ async function api(req, res, url) {
   }
 
   if (req.method === 'GET' && url.pathname === '/api/games') {
-    const games = (await readGames()).filter(game => game.time > Date.now()).sort((a, b) => a.time - b.time).map(cleanGame);
-    return sendJson(res, 200, { games, user });
+    const allGames = await readGames();
+    const games = allGames.filter(game => game.time > Date.now()).sort((a, b) => a.time - b.time).map(cleanGame);
+    const completedByUser = allGames.filter(game => game.time <= Date.now() && game.players.includes(user.id));
+    const activityStats = { completedGames: completedByUser.length, hostedGames: allGames.filter(game => game.createdBy === user.id).length, courtsPlayed: [...new Set(completedByUser.map(game => game.courtId))] };
+    return sendJson(res, 200, { games, user, activityStats });
   }
 
   if (req.method === 'POST' && url.pathname === '/api/games') {
