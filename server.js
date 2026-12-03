@@ -11,6 +11,7 @@ const NOTIFICATIONS_FILE = path.join(DATA_DIR, 'notifications.json');
 const PROFILES_FILE = path.join(DATA_DIR, 'profiles.json');
 const BLOCKS_FILE = path.join(DATA_DIR, 'chat-blocks.json');
 const REPORTS_FILE = path.join(DATA_DIR, 'chat-reports.json');
+const TEAMS_FILE = path.join(DATA_DIR, 'teams.json');
 const PORT = Number(process.env.PORT || 8080);
 const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
 const MAX_AUTH_AGE = 12 * 60 * 60;
@@ -36,6 +37,24 @@ function saveJsonFile(file, value) {
   });
   writes = task.catch(() => {});
   return task;
+}
+
+async function updateTeams(mutator) {
+  const task = writes.then(async () => {
+    const teams = await readJsonFile(TEAMS_FILE, []);
+    const result = await mutator(teams);
+    await fs.mkdir(DATA_DIR, { recursive: true });
+    const temp = `${TEAMS_FILE}.${process.pid}.tmp`;
+    await fs.writeFile(temp, JSON.stringify(teams, null, 2), { mode: 0o600 });
+    await fs.rename(temp, TEAMS_FILE);
+    return result;
+  });
+  writes = task.catch(() => {});
+  return task;
+}
+
+function cleanTeam(team, userId) {
+  return { id: team.id, name: team.name, description: team.description, createdBy: team.createdBy, members: team.members.length, isMember: team.members.includes(userId) };
 }
 
 async function readGames() {
@@ -196,6 +215,38 @@ async function api(req, res, url) {
     settings[user.id] = { ...(settings[user.id] || {}), enabled: body.enabled };
     await saveJsonFile(NOTIFICATIONS_FILE, settings);
     return sendJson(res, 200, { enabled: settings[user.id].enabled });
+  }
+
+  if (req.method === 'GET' && url.pathname === '/api/teams') {
+    const teams = await readJsonFile(TEAMS_FILE, []);
+    return sendJson(res, 200, { teams: teams.map(team => cleanTeam(team, user.id)) });
+  }
+
+  if (req.method === 'POST' && url.pathname === '/api/teams') {
+    const body = await readBody(req);
+    const name = String(body.name || '').trim().replace(/\\s+/g, ' ').slice(0, 32);
+    const description = String(body.description || '').trim().slice(0, 160);
+    if (name.length < 2) return sendJson(res, 400, { error: 'Название команды должно быть не короче 2 символов' });
+    const team = { id: crypto.randomUUID(), name, description, createdBy: user.id, members: [user.id], createdAt: Date.now() };
+    await updateTeams(teams => teams.push(team));
+    return sendJson(res, 201, { team: cleanTeam(team, user.id) });
+  }
+
+  const teamMatch = url.pathname.match(/^\\/api\\/teams\\/([\\w-]+)\\/(join|leave)$/);
+  if (req.method === 'POST' && teamMatch) {
+    let result = null;
+    const status = await updateTeams(teams => {
+      const team = teams.find(item => item.id === teamMatch[1]);
+      if (!team) return 404;
+      if (teamMatch[2] === 'join') {
+        if (team.members.length >= 50 && !team.members.includes(user.id)) return 409;
+        if (!team.members.includes(user.id)) team.members.push(user.id);
+      } else team.members = team.members.filter(id => id !== user.id);
+      result = cleanTeam(team, user.id);
+      return 200;
+    });
+    if (status !== 200) return sendJson(res, status, { error: status === 404 ? 'Команда не найдена' : 'В команде уже 50 игроков' });
+    return sendJson(res, 200, { team: result });
   }
 
   if (req.method === 'GET' && url.pathname === '/api/games') {
