@@ -75,12 +75,170 @@
       .team-modal{max-width:520px}
     }
     @media(min-width:1300px){.app{padding-left:70px;padding-right:70px;column-gap:52px}.map{min-height:680px}#courtList{max-height:600px}}
+  
+    /* COURT visual identity: neighborhood basketball journal, tuned for motion and readability. */
+    :root{--bg:#f1efe8;--panel:#fffdf7;--muted:#71808a;--line:#dcd8ce;--lime:#f05b35;--white:#182b3b;--orange:#f05b35;color-scheme:light}
+    *{box-sizing:border-box}
+    body{background:#e8e5dc;color:#182b3b;font-family:Inter,"Avenir Next",Avenir,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;letter-spacing:-.01em}
+    button{transition:transform .18s ease,background-color .18s ease,border-color .18s ease,color .18s ease,box-shadow .18s ease}
+    button:not(:disabled):active{transform:translateY(1px) scale(.985)}
+    button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid #f05b3566;outline-offset:2px}
+    .app{background:var(--bg);color:var(--white)}
+    header{padding:21px 20px 16px;border-bottom:1px solid #dcd8ce}
+    .brand{font-size:25px;letter-spacing:-1.6px;color:#182b3b}
+    .brand span{color:#f05b35}
+    .location{background:transparent;color:#182b3b;border:1px solid #cbc7bc;border-radius:8px;font-weight:700}
+    .location:hover{background:#fffdf7;border-color:#182b3b}
+    .pin{color:#f05b35}
+    .intro{position:relative;isolation:isolate;overflow:hidden;padding:32px 22px 30px;background:#19364a;color:#fffdf7;margin:12px 14px 22px;border-radius:5px}
+    .intro:before{content:"";position:absolute;z-index:-1;width:218px;height:218px;right:-34px;top:-78px;border:1px solid #ffffff36;border-radius:50%;box-shadow:0 0 0 17px #ffffff0b,0 0 0 34px #ffffff0b}
+    .intro:after{content:"";position:absolute;z-index:-1;width:58px;height:58px;right:68px;top:44px;border-radius:50%;background:radial-gradient(circle at 50% 50%,transparent 38%,#f05b35 40% 45%,transparent 47%),linear-gradient(68deg,transparent 46%,#f05b35 47% 50%,transparent 51%),linear-gradient(-55deg,transparent 46%,#f05b35 47% 50%,transparent 51%);animation:ballFloat 5s ease-in-out infinite}
+    .intro .eyebrow{color:#ff9a79;font-size:9px;letter-spacing:2px}
+    .intro h1{font-size:35px;line-height:1.04;letter-spacing:-1.8px;max-width:330px;margin:12px 0 10px}
+    .intro p{max-width:350px;color:#d4dfe3;font-size:12px;line-height:1.55}
+    .eyebrow{color:#df4f2c}
+    .map{height:360px;background:#dedbd2;border:1px solid #d5d1c7;border-radius:5px;box-shadow:0 10px 24px #172a3610}
+    #realMap,.ymaps-2-1-79-map{border-radius:5px}
+    .map:after{display:none}
+    .map-top{top:10px;left:10px;right:10px}
+    .map-label,.map-action{border-radius:5px;padding:9px 11px;font-size:9px;letter-spacing:.7px;box-shadow:0 3px 12px #11243820}
+    .map-label{background:#fffdf7ed;border:1px solid #ddd7ca;color:#182b3b}
+    .map-action{background:#19364a;color:#fffdf7;border:1px solid #19364a}
+    .map-action:hover{background:#f05b35;border-color:#f05b35}
+    .nearby-head{padding:21px 20px 12px}
+    .nearby-head h2{font-size:18px;letter-spacing:-.75px}
+    .nearby-head button{color:#df4f2c}
+    .filters{gap:6px}
+    .chip{border:1px solid #cfcbc1;background:transparent;color:#566774;border-radius:5px;padding:8px 11px;font-weight:650}
+    .chip:hover{border-color:#182b3b;color:#182b3b}
+    .chip.active{background:#19364a;border-color:#19364a;color:#fffdf7}
+    .courts{gap:8px}
+    .card{background:#fffdf7;border:1px solid #dedacf;border-radius:5px;padding:12px;gap:11px;box-shadow:0 2px 6px #172a3608;animation:cardIn .4s both}
+    .card:nth-child(2){animation-delay:.045s}.card:nth-child(3){animation-delay:.09s}.card:nth-child(4){animation-delay:.135s}
+    .card:hover{transform:translateY(-3px);border-color:#b9b3a7;box-shadow:0 12px 24px #172a3614}
+    .court-thumb{border-radius:4px;background:#e9e5d9;color:#f05b35}
+    .court-thumb:before,.court-thumb:after{border-color:#f05b35}
+    .name-row strong{color:#182b3b}
+    .status{background:#e8f0e9;color:#26714f;border-radius:3px;letter-spacing:.35px}
+    .status.quiet{background:#eeece5;color:#78838a}
+    .address,.players{color:#71808a}
+    .players b{color:#26714f}
+    .avatar{border-color:#fffdf7}
+    .favorite{color:#88949a}
+    .favorite:hover,.favorite.saved{color:#f05b35}
+    .distance{color:#7d898e}
+    .empty{color:#71808a}
+    .play-banner{background:#f05b35;color:#fffdf7;border-radius:5px}
+    .play-banner small{opacity:.82}
+    .play-banner button{background:#19364a;color:#fffdf7;border-radius:4px}
+    .play-banner button:hover{background:#fffdf7;color:#19364a}
+    nav{background:#f1efe8f2;border-top:1px solid #d8d4c9;backdrop-filter:blur(16px)}
+    .navitem{color:#829098;font-weight:650}
+    .navitem.active{color:#19364a}
+    .navitem.active .icon{color:#f05b35}
+    .games-panel,.chat-panel,.profile-panel{color:#182b3b}
+    .games-top h2,.chat-header h2{color:#182b3b}
+    .games-top p,.chat-header p{color:#71808a}
+    .create-game,.submit,.profile-save{background:#f05b35;color:#fffdf7;border-radius:5px}
+    .create-game:hover,.submit:hover,.profile-save:hover{background:#d94b28;box-shadow:0 6px 16px #f05b3533}
+    .game-card,.profile-section{background:#fffdf7;border:1px solid #dedacf;border-radius:5px;box-shadow:0 2px 6px #172a3608}
+    .game-card h3,.profile-section h3{color:#182b3b}
+    .game-time{color:#df4f2c}
+    .game-address,.game-people{color:#71808a}
+    .game-people b,.profile-checkin{color:#26714f}
+    .game-join{background:#19364a;color:#fffdf7;border-radius:4px}
+    .game-join:hover{background:#f05b35}
+    .game-join.joined{background:#e8f0e9;color:#26714f}
+    .game-share{background:#f4f1e9;border-color:#d8d4c9;color:#19364a;border-radius:4px}
+    .game-share:hover{background:#e7e2d7}
+    .games-empty{border-color:#d8d4c9;color:#71808a}
+    .games-empty b{color:#182b3b}
+    .games-note,.notification-help{color:#7b878d}
+    .notification-toggle{background:#19364a;color:#fffdf7;border:0;border-radius:5px}
+    .chat-messages{background:#e9e6de;border-color:#d8d4c9;border-radius:5px}
+    .chat-message{background:#fffdf7;border:1px solid #dedacf;border-radius:4px 12px 12px 12px}
+    .chat-message.mine{background:#dce9ec;border-color:#c7d9de;border-radius:12px 4px 12px 12px}
+    .chat-text{color:#182b3b}
+    .chat-time,.chat-status{color:#7b878d}
+    .chat-input,.field{background:#fffdf7;border-color:#d4d0c6;color:#182b3b;border-radius:5px}
+    .chat-input::placeholder,.field::placeholder{color:#98a1a1}
+    .chat-send{background:#f05b35;color:#fffdf7;border-radius:5px}
+    .profile-card{background:#19364a;border:0;border-radius:5px}
+    .profile-name{color:#fffdf7}
+    .profile-handle{color:#c3d0d5}
+    .profile-badge{background:#f05b35;color:#fffdf7;border-radius:3px}
+    .profile-avatar{background:#f05b35;border-color:#ff9a79;color:#fffdf7}
+    .profile-stats{gap:8px}
+    .profile-stat{background:#fffdf7;border-color:#dedacf;border-radius:5px}
+    .profile-stat b{color:#df4f2c}
+    .profile-stat span{color:#71808a}
+    .profile-section{padding:14px}
+    .profile-row{border-color:#e8e4da;color:#354b59}
+    .profile-empty{color:#71808a}
+    .profile-edit{background:#f05b35;border:0;color:#fffdf7;border-radius:4px}
+    .profile-editor{border-color:#dedacf}
+    .profile-cancel,.profile-link{color:#df4f2c}
+    .achievement{background:#f5f2eb;border-color:#dedacf}
+    .achievement.unlocked{background:#eaf1ea;border-color:#b5cbb7}
+    .achievement b{color:#182b3b}
+    .achievement small{color:#71808a}
+    .team-card{background:#f5f2eb;border-color:#dedacf;border-radius:5px}
+    .team-card h4{color:#182b3b}
+    .team-card p{color:#71808a}
+    .team-members{color:#71808a}
+    .team-card-actions button,.team-create{background:#19364a;border-color:#19364a;color:#fffdf7;border-radius:4px}
+    .team-card-actions button:hover,.team-create:hover{background:#f05b35;border-color:#f05b35}
+    .team-card-actions button.secondary{background:transparent;color:#536673;border-color:#d4d0c6}
+    .overlay{background:#182b3bcc;backdrop-filter:blur(5px)}
+    .sheet{background:#f8f6ef;border:1px solid #e1ddd2;border-radius:8px 8px 0 0;color:#182b3b;box-shadow:0 -16px 55px #152b3b24}
+    .sheet h3{color:#182b3b}
+    .sheet p{color:#71808a}
+    .field-label{color:#657680;font-weight:750;letter-spacing:.8px}
+    .field:focus{border-color:#f05b35}
+    .row button{background:#fffdf7;border-color:#d4d0c6;color:#536673;border-radius:5px}
+    .row button.selected{background:#19364a;border-color:#19364a;color:#fffdf7}
+    .submit{font-size:12px;letter-spacing:.15px}
+    .close{background:#e8e4da;color:#425663;border-radius:4px}
+    .close:hover{background:#f05b35;color:white}
+    .toast{background:#19364a;color:#fffdf7;border:1px solid #28465a;border-radius:5px;box-shadow:0 8px 22px #172a3626}
+    .court-balloon{color:#182b3b}
+    .court-balloon small{color:#71808a}
+    .team-modal textarea{resize:vertical}
+    @keyframes ballFloat{0%,100%{transform:translateY(0) rotate(-8deg)}50%{transform:translateY(9px) rotate(8deg)}}
+    @keyframes cardIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+    @media(min-width:900px){
+      body{background:radial-gradient(ellipse at 12% 0%,#d9d5c9 0,transparent 38%),#e8e5dc}
+      .app{background:#f1efe8}
+      header{background:#f1efe8}
+      nav{background:#f1efe8ed}
+      .intro{margin:18px 0 28px;padding:46px 48px;min-height:250px;display:flex;flex-direction:column;justify-content:center}
+      .intro h1{font-size:61px;max-width:700px;letter-spacing:-3px}
+      .intro p{font-size:15px;max-width:430px}
+      .intro:before{width:360px;height:360px;right:8%;top:-165px}
+      .intro:after{width:80px;height:80px;right:20%;top:80px}
+      .map{min-height:610px}
+      .nearby-head{padding-top:0}
+      .games-mode .games-panel,.chat-mode .chat-panel,.profile-mode .profile-panel{background:transparent}
+      .chat-messages{background:#e9e6de}
+      .sheet{border-radius:8px;padding-bottom:22px}
+    }
+    @media(max-width:420px){
+      .intro{padding:25px 18px;margin:10px 12px 17px}
+      .intro h1{font-size:31px}
+      .map{margin:0 12px}
+      .map-label,.map-action{font-size:8px;padding:8px}
+      .game-actions{flex-wrap:wrap;justify-content:flex-end}
+      .game-share,.game-join{padding:8px}
+    }
+    @media(prefers-reduced-motion:reduce){
+      *,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
+    }
   </style>
 </head>
 <body>
   <main class="app">
     <header><div class="brand">COURT<span>.</span></div><button class="location" id="locationBtn"><span class="pin">⌖</span><span id="cityLabel">Южно-Сахалинск</span><span>⌄</span></button></header>
-    <section class="intro"><div class="eyebrow">ТВОЙ ГОРОД · ТВОЯ ИГРА</div><h1>Кто уже<br>на площадке?</h1><p>Найди игру рядом и присоединяйся к своим.</p></section>
+    <section class="intro"><div class="eyebrow">ЮЖНО-САХАЛИНСК · БАСКЕТБОЛЬНОЕ СООБЩЕСТВО</div><h1>Кто сегодня<br>на площадке?</h1><p>Живые игры, знакомые лица и новые команды — рядом с тобой.</p></section>
     <section class="map" aria-label="Карта баскетбольных площадок">
       <div id="realMap"></div>
       <div class="map-top"><div class="map-label">◎ &nbsp; ЮЖНО-САХАЛИНСК</div><button class="map-action" id="locateBtn">⌖ МОЯ ПОЗИЦИЯ</button></div>
