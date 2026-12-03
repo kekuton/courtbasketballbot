@@ -224,7 +224,7 @@ async function api(req, res, url) {
 
   if (req.method === 'POST' && url.pathname === '/api/teams') {
     const body = await readBody(req);
-    const name = String(body.name || '').trim().replace(/\\s+/g, ' ').slice(0, 32);
+    const name = String(body.name || '').trim().slice(0, 32);
     const description = String(body.description || '').trim().slice(0, 160);
     if (name.length < 2) return sendJson(res, 400, { error: 'Название команды должно быть не короче 2 символов' });
     const team = { id: crypto.randomUUID(), name, description, createdBy: user.id, members: [user.id], createdAt: Date.now() };
@@ -232,13 +232,13 @@ async function api(req, res, url) {
     return sendJson(res, 201, { team: cleanTeam(team, user.id) });
   }
 
-  const teamMatch = url.pathname.match(/^\\/api\\/teams\\/([\\w-]+)\\/(join|leave)$/);
-  if (req.method === 'POST' && teamMatch) {
+  const teamPath = url.pathname.split('/');
+  if (req.method === 'POST' && teamPath.length === 5 && teamPath[1] === 'api' && teamPath[2] === 'teams' && ['join', 'leave'].includes(teamPath[4])) {
     let result = null;
     const status = await updateTeams(teams => {
-      const team = teams.find(item => item.id === teamMatch[1]);
+      const team = teams.find(item => item.id === teamPath[3]);
       if (!team) return 404;
-      if (teamMatch[2] === 'join') {
+      if (teamPath[4] === 'join') {
         if (team.members.length >= 50 && !team.members.includes(user.id)) return 409;
         if (!team.members.includes(user.id)) team.members.push(user.id);
       } else team.members = team.members.filter(id => id !== user.id);
