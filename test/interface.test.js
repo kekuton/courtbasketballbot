@@ -50,6 +50,28 @@ test('Zelenka uses the verified location and photo; browser records migrate from
   assert.deepEqual(JSON.parse(storage.get('court-favorites')), ['zelenka', 'kristall']);
 });
 
+test('game court picker selects a court card instead of a dropdown', () => {
+  assert.match(html, /id="gameCourtOptions"[^>]+role="group"/);
+  assert.doesNotMatch(html, /<select\b[^>]*id="gameCourt"/);
+  assert.match(html, /data-game-court=/);
+
+  const input = { value: 'zelenka' };
+  const options = ['zelenka', 'school8'].map(gameCourt => ({
+    dataset: { gameCourt },
+    pressed: '',
+    setAttribute(name, value) { if (name === 'aria-pressed') this.pressed = value; }
+  }));
+  const document = { getElementById: () => input, querySelectorAll: () => options };
+  const ctx = vm.createContext({ courts: options.map(option => ({ id: option.dataset.gameCourt })), document });
+  vm.runInContext(functionSource('selectGameCourt'), ctx);
+
+  vm.runInContext("selectGameCourt('school8')", ctx);
+  assert.equal(input.value, 'school8');
+  assert.deepEqual(options.map(option => option.pressed), ['false', 'true']);
+  vm.runInContext("selectGameCourt('unknown')", ctx);
+  assert.equal(input.value, 'school8');
+});
+
 test('shared presence expires using server time and does not restore a browser check-in', () => {
   const s = sandbox();
   s.run("presenceClockOffset=60000;presenceSnapshot={courts:[{courtId:'zelenka',players:[{userId:'2',updatedAt:Date.now(),expiresAt:Date.now()+30000},{userId:'3',updatedAt:Date.now(),expiresAt:Date.now()+120000}]}]};checkedIn={courtId:'zelenka',expiresAt:Date.now()+30000};updatePresence()");
