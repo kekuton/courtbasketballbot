@@ -104,6 +104,64 @@ test('game court picker selects a court card instead of a dropdown', () => {
   assert.equal(input.value, 'school8');
 });
 
+test('court details open the matching court chat without changing the global chat entry', () => {
+  assert.match(html, /id="courtChatButton"[^>]*>Чат площадки/);
+  assert.match(html, /id="chatGlobalLink"[^>]*>Общий чат игроков/);
+  const removed = [];
+  const opened = [];
+  const ctx = vm.createContext({
+    courts: [{ id: 'zelenka' }, { id: 'kristall' }],
+    selectedCourtId: 'kristall',
+    document: { getElementById: id => ({ classList: { remove: value => removed.push([id, value]) } }) },
+    openChat: courtId => opened.push(courtId)
+  });
+  vm.runInContext(functionSource('openCourtChat'), ctx);
+  vm.runInContext('openCourtChat(selectedCourtId)', ctx);
+  vm.runInContext("openCourtChat('unknown')", ctx);
+  assert.deepEqual(opened, ['kristall']);
+  assert.deepEqual(removed, [['detailModal', 'show']]);
+});
+
+test('court chat loads and sends through the scoped chat endpoint', async () => {
+  const nodes = new Map([
+    ['chatMessages', { scrollHeight: 0, scrollTop: 0, clientHeight: 0, innerHTML: '', querySelectorAll: () => [] }],
+    ['chatStatus', { textContent: '' }],
+    ['chatInput', { value: ' Зелёнка ', focus() {} }]
+  ]);
+  const calls = [];
+  const sendButton = { disabled: false };
+  const ctx = vm.createContext({
+    telegramInitData: 'signed-test-user',
+    chatLoading: false,
+    currentTab: 'chat',
+    activeChatCourtId: 'zelenka',
+    chatRoomVersion: 1,
+    playerId: '1',
+    document: {
+      hidden: false,
+      getElementById: id => nodes.get(id),
+      querySelector: () => sendButton
+    },
+    gamesApi: async (route, method, body) => {
+      calls.push({ route, method, body });
+      if (method === 'POST') ctx.chatRoomVersion++;
+      return { messages: [] };
+    },
+    Date,
+    encodeURIComponent
+  });
+  vm.runInContext(functionSource('escapeChat'), ctx);
+  vm.runInContext(functionSource('loadChat'), ctx);
+  vm.runInContext(functionSource('sendChatMessage'), ctx);
+
+  await vm.runInContext('loadChat()', ctx);
+  await vm.runInContext("sendChatMessage({preventDefault(){}})", ctx);
+  assert.equal(calls[0].route, '/api/chat?courtId=zelenka');
+  assert.equal(calls[1].route, '/api/chat');
+  assert.equal(calls[1].method, 'POST');
+  assert.deepEqual(JSON.parse(JSON.stringify(calls[1].body)), { text: 'Зелёнка', courtId: 'zelenka' });
+});
+
 test('shared presence expires using server time and does not restore a browser check-in', () => {
   const s = sandbox();
   s.run("presenceClockOffset=60000;presenceSnapshot={courts:[{courtId:'zelenka',players:[{userId:'2',updatedAt:Date.now(),expiresAt:Date.now()+30000},{userId:'3',updatedAt:Date.now(),expiresAt:Date.now()+120000}]}]};checkedIn={courtId:'zelenka',expiresAt:Date.now()+30000};updatePresence()");

@@ -234,13 +234,18 @@ async function api(req, res, url) {
   }
 
   if (req.method === 'GET' && url.pathname === '/api/chat') {
+    const courtId = url.searchParams.get('courtId');
+    if (courtId !== null && !COURT_IDS.has(courtId)) return sendJson(res, 400, { error: 'Неизвестная площадка' });
     const messages = await readJsonFile(CHAT_FILE, []), blocks = await readJsonFile(BLOCKS_FILE, {});
     const blockedUsers = new Set(blocks[user.id] || []);
-    return sendJson(res, 200, { messages: messages.filter(message => !message.hidden && !blockedUsers.has(message.userId)).slice(-100) });
+    const inRoom = message => courtId === null ? !message.courtId : message.courtId === courtId;
+    return sendJson(res, 200, { messages: messages.filter(message => inRoom(message) && !message.hidden && !blockedUsers.has(message.userId)).slice(-100) });
   }
 
   if (req.method === 'POST' && url.pathname === '/api/chat') {
     const body = await readBody(req);
+    const courtId = body.courtId;
+    if (courtId !== undefined && !COURT_IDS.has(courtId)) return sendJson(res, 400, { error: 'Неизвестная площадка' });
     const text = String(body.text || '').trim().slice(0, 500);
     if (!text) return sendJson(res, 400, { error: 'Напиши сообщение' });
     const now = Date.now(), previous = chatRate.get(user.id) || 0;
@@ -249,11 +254,13 @@ async function api(req, res, url) {
     let message;
     const task = writes.then(async () => {
       const messages = await readJsonFile(CHAT_FILE, []), profiles = await readJsonFile(PROFILES_FILE, {});
-      message = { id: crypto.randomUUID(), userId: user.id, name: profiles[user.id]?.nickname || user.name, text, createdAt: now };
+      message = { id: crypto.randomUUID(), userId: user.id, name: profiles[user.id]?.nickname || user.name, text, createdAt: now, ...(courtId ? { courtId } : {}) };
       messages.push(message);
+      const inRoom = item => courtId ? item.courtId === courtId : !item.courtId;
+      const storedMessages = [...messages.filter(item => !inRoom(item)), ...messages.filter(inRoom).slice(-200)];
       await fs.mkdir(DATA_DIR, { recursive: true });
       const temp = `${CHAT_FILE}.${process.pid}.tmp`;
-      await fs.writeFile(temp, JSON.stringify(messages.slice(-200), null, 2), { mode: 0o600 });
+      await fs.writeFile(temp, JSON.stringify(storedMessages, null, 2), { mode: 0o600 });
       await fs.rename(temp, CHAT_FILE);
     });
     writes = task.catch(() => {});

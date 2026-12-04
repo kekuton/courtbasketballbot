@@ -47,7 +47,7 @@ before(async () => {
 });
 beforeEach(async () => {
   deliveries = []; failDelivery = false; duringDelivery = null;
-  for (const [file, value] of Object.entries({ 'games.json': [], 'checkins.json': {}, 'court-subscriptions.json': {}, 'profiles.json': {}, 'chat-blocks.json': {}, 'notifications.json': {} })) await write(file, value);
+  for (const [file, value] of Object.entries({ 'games.json': [], 'checkins.json': {}, 'court-subscriptions.json': {}, 'profiles.json': {}, 'chat-messages.json': [], 'chat-blocks.json': {}, 'notifications.json': {} })) await write(file, value);
 });
 after(async () => {
   global.fetch = nativeFetch;
@@ -76,6 +76,32 @@ test('profile returns only the Telegram photo URL verified from initData', async
 
   const unapprovedUrl = await api(2, '/api/profile', 'GET', undefined, 'https://example.com/avatar.jpg');
   assert.equal(unapprovedUrl.photoUrl, '');
+});
+
+test('court chats are isolated, validate court IDs and preserve the legacy global chat', async () => {
+  await write('chat-messages.json', [
+    { id: 'legacy', userId: '700', name: 'Игрок', text: 'Общее сообщение', createdAt: 1 },
+    { id: 'zelenka-old', courtId: 'zelenka', userId: '701', name: 'Игрок', text: 'Сообщение Зелёнки', createdAt: 2 },
+    { id: 'kristall-old', courtId: 'kristall', userId: '702', name: 'Игрок', text: 'Сообщение Кристалла', createdAt: 3 }
+  ]);
+
+  assert.deepEqual((await api(700, '/api/chat')).messages.map(message => message.id), ['legacy']);
+  assert.deepEqual((await api(700, '/api/chat?courtId=zelenka')).messages.map(message => message.id), ['zelenka-old']);
+  assert.deepEqual((await api(700, '/api/chat?courtId=kristall')).messages.map(message => message.id), ['kristall-old']);
+  assert.equal((await api(700, '/api/chat?courtId=unknown')).status, 400);
+  assert.equal((await api(700, '/api/chat', 'POST', { text: 'Не та площадка', courtId: 'unknown' })).status, 400);
+
+  assert.equal((await api(703, '/api/chat', 'POST', { text: 'Новое общее' })).status, 201);
+  assert.equal((await api(703, '/api/chat', 'POST', { text: 'Слишком быстро', courtId: 'school8' })).status, 429);
+  assert.equal((await api(704, '/api/chat', 'POST', { text: 'Новое на площадке', courtId: 'school8' })).status, 201);
+  assert.deepEqual((await api(700, '/api/chat')).messages.map(message => message.text), ['Общее сообщение', 'Новое общее']);
+  assert.deepEqual((await api(700, '/api/chat?courtId=school8')).messages.map(message => message.text), ['Новое на площадке']);
+  assert.deepEqual((await api(700, '/api/chat?courtId=zelenka')).messages.map(message => message.id), ['zelenka-old']);
+
+  await write('chat-blocks.json', { '705': ['701'] });
+  assert.deepEqual((await api(705, '/api/chat?courtId=zelenka')).messages, []);
+  assert.equal((await api(706, '/api/chat/zelenka-old/report', 'POST', {})).status, 200);
+  assert.deepEqual((await read('chat-reports.json')).map(report => report.messageId), ['zelenka-old']);
 });
 
 test('legacy court records migrate to Zelenka and its photo is served locally', async () => {
