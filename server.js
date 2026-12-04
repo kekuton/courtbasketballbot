@@ -263,7 +263,7 @@ async function api(req, res, url) {
 
   if (req.method === 'GET' && url.pathname === '/api/profile') {
     const profiles = await readJsonFile(PROFILES_FILE, {});
-    return sendJson(res, 200, { profile: profiles[user.id] || null });
+    return sendJson(res, 200, { profile: profiles[user.id] || null, photoUrl: user.photoUrl });
   }
 
   if (req.method === 'POST' && url.pathname === '/api/profile') {

@@ -24,6 +24,38 @@ function sandbox(telegramInitData = 'signed-test-user') {
 
 test('complete application script compiles', () => { new vm.Script(script); });
 
+test('header avatar uses Telegram photo URLs and restores the icon after a load failure', () => {
+  const fallback = { hidden: false };
+  let attachedImage = null;
+  const button = {
+    querySelector: selector => selector === '.ui-icon' ? fallback : selector === '.header-profile-photo' ? attachedImage : null,
+    appendChild(image) { attachedImage = image; },
+  };
+  const ctx = vm.createContext({
+    document: {
+      getElementById: id => id === 'headerProfile' ? button : null,
+      createElement: () => ({ remove() { attachedImage = null; } }),
+    },
+  });
+  vm.runInContext(functionSource('setHeaderProfilePhoto'), ctx);
+
+  vm.runInContext("setHeaderProfilePhoto('https://example.com/avatar.jpg')", ctx);
+  assert.equal(attachedImage, null);
+  vm.runInContext("setHeaderProfilePhoto('https://t.me/i/userpic/123.jpg')", ctx);
+  assert.equal(attachedImage.src, 'https://t.me/i/userpic/123.jpg');
+  assert.equal(attachedImage.referrerPolicy, 'no-referrer');
+  assert.equal(fallback.hidden, false);
+  const image = attachedImage;
+  vm.runInContext("setHeaderProfilePhoto('https://t.me/i/userpic/123.jpg')", ctx);
+  assert.equal(attachedImage, image);
+
+  attachedImage.onload();
+  assert.equal(fallback.hidden, true);
+  attachedImage.onerror();
+  assert.equal(attachedImage, null);
+  assert.equal(fallback.hidden, false);
+});
+
 test('Zelenka uses the verified location and photo; browser records migrate from Gorky', () => {
   const start = script.indexOf('const courts=['), end = script.indexOf('];', start) + 2;
   const courts = vm.runInNewContext(`${script.slice(start, end)};courts`, {});

@@ -8,15 +8,17 @@ const crypto = require('node:crypto');
 let app, base, dir, deliveries, failDelivery, duringDelivery;
 const nativeFetch = global.fetch;
 const token = 'court-local-test-token-not-a-real-bot';
-function auth(id, date = Math.floor(Date.now() / 1000)) {
-  const params = new URLSearchParams({ auth_date: String(date), user: JSON.stringify({ id, first_name: 'Игрок ' + id }) });
+function auth(id, date = Math.floor(Date.now() / 1000), photoUrl = '') {
+  const user = { id, first_name: 'Игрок ' + id };
+  if (photoUrl) user.photo_url = photoUrl;
+  const params = new URLSearchParams({ auth_date: String(date), user: JSON.stringify(user) });
   const checked = [...params.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k}=${v}`).join('\n');
   const key = crypto.createHmac('sha256', 'WebAppData').update(token).digest();
   params.set('hash', crypto.createHmac('sha256', key).update(checked).digest('hex'));
   return params.toString();
 }
-async function api(id, route, method = 'GET', body) {
-  const result = await nativeFetch(base + route, { method, headers: { 'X-Telegram-Init-Data': auth(id), 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+async function api(id, route, method = 'GET', body, photoUrl = '') {
+  const result = await nativeFetch(base + route, { method, headers: { 'X-Telegram-Init-Data': auth(id, undefined, photoUrl), 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
   return { status: result.status, ...(await result.json()) };
 }
 const subscribe = (id, courtId = 'zelenka', enabled = true) => api(id, '/api/court-subscriptions', 'POST', { courtId, enabled });
@@ -63,6 +65,17 @@ test('activity requires Telegram authentication; invalid check-ins are rejected'
   }
   assert.equal((await api(1, '/api/checkin', 'POST', { courtId: 'zelenka', format: 'bad' })).status, 400);
   assert.equal((await api(1, '/api/checkin', 'POST', null)).status, 400);
+});
+
+test('profile returns only the Telegram photo URL verified from initData', async () => {
+  const photoUrl = 'https://t.me/i/userpic/123.jpg';
+  const withPhoto = await api(1, '/api/profile', 'GET', undefined, photoUrl);
+  assert.equal(withPhoto.status, 200);
+  assert.equal(withPhoto.profile, null);
+  assert.equal(withPhoto.photoUrl, photoUrl);
+
+  const unapprovedUrl = await api(2, '/api/profile', 'GET', undefined, 'https://example.com/avatar.jpg');
+  assert.equal(unapprovedUrl.photoUrl, '');
 });
 
 test('legacy court records migrate to Zelenka and its photo is served locally', async () => {
