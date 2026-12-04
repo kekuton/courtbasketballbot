@@ -24,6 +24,66 @@ function sandbox(telegramInitData = 'signed-test-user') {
 
 test('complete application script compiles', () => { new vm.Script(script); });
 
+test('profile cover presets and custom image paths are restricted to generated values', () => {
+  const ctx = vm.createContext({ telegramInitData: 'signed-test-user', playerId: '42', PROFILE_COVER_LOCAL_KEY: 'court-profile-cover', console, localStorage: { getItem: () => null } });
+  for (const name of ['socialCover', 'localProfileCover', 'applySocialCover']) vm.runInContext(functionSource(name), ctx);
+  for (const cover of ['lines', 'night', 'sunset', 'hardwood', 'arena', 'dawn', 'custom']) {
+    ctx.coverName = cover;
+    assert.equal(vm.runInContext('socialCover(coverName)', ctx), cover);
+  }
+  assert.equal(vm.runInContext("socialCover('https://example.com/banner.jpg')", ctx), 'lines');
+
+  const element = { className: '', style: {} };
+  ctx.element = element;
+  ctx.profile = { cover: 'custom', coverImageId: 'a'.repeat(32) };
+  vm.runInContext("applySocialCover(element, profile, '42')", ctx);
+  assert.equal(element.className, 'social-cover cover-custom');
+  assert.equal(element.style.backgroundImage, `url("/profile-covers/42-${'a'.repeat(32)}.jpg")`);
+
+  ctx.profile = { cover: 'custom', coverImageId: 'bad-id' };
+  vm.runInContext("applySocialCover(element, profile, '42')", ctx);
+  assert.equal(element.className, 'social-cover cover-lines');
+  assert.equal(element.style.backgroundImage, '');
+
+  ctx.profile = { cover: 'custom', coverImageId: 'a'.repeat(32) };
+  vm.runInContext("applySocialCover(element, profile, '42\"><img src=x>')", ctx);
+  assert.equal(element.className, 'social-cover cover-lines');
+  ctx.telegramInitData = '';
+  ctx.localStorage.getItem = key => key === 'court-profile-cover' ? 'data:image/jpeg;base64,/9j/2Q==' : null;
+  vm.runInContext("applySocialCover(element, {cover:'custom'}, '42')", ctx);
+  assert.equal(element.className, 'social-cover cover-custom');
+  assert.equal(element.style.backgroundImage, 'url(\"data:image/jpeg;base64,/9j/2Q==\")');
+  ctx.localStorage.getItem = () => 'data:image/jpeg;base64,abc\") url(https://example.com/x)';
+  vm.runInContext("applySocialCover(element, {cover:'custom'}, '42')", ctx);
+  assert.equal(element.className, 'social-cover cover-lines');
+  assert.equal(element.style.backgroundImage, '');
+});
+
+test('profile cover images are cropped to banner dimensions and encoded as bounded JPEGs', async () => {
+  const draws = [];
+  const canvas = {
+    width: 0, height: 0,
+    getContext: () => ({ fillRect() {}, drawImage: (...args) => draws.push(args) }),
+    toBlob(callback, type) { callback(new Blob(['small image'], { type })); }
+  };
+  let closed = false;
+  const ctx = vm.createContext({
+    MAX_PROFILE_COVER_BYTES: 1_000_000, Blob,
+    createImageBitmap: async () => ({ width: 4000, height: 1000, close() { closed = true; } }),
+    document: { createElement: () => canvas }
+  });
+  vm.runInContext(functionSource('normalizeProfileCover'), ctx);
+
+  const image = await ctx.normalizeProfileCover({ type: 'image/png', size: 4000 });
+  assert.equal(image.type, 'image/jpeg');
+  assert.equal(canvas.width, 1600);
+  assert.equal(canvas.height, 600);
+  assert.equal(draws.length, 1);
+  assert.equal(closed, true);
+  await assert.rejects(ctx.normalizeProfileCover({ type: 'image/svg+xml', size: 100 }), /JPG, PNG или WebP/);
+  await assert.rejects(ctx.normalizeProfileCover({ type: 'image/jpeg', size: 10 * 1024 * 1024 + 1 }), /меньше 10 МБ/);
+});
+
 test('header avatar uses Telegram photo URLs and restores the icon after a load failure', () => {
   const fallback = { hidden: false };
   let attachedImage = null;

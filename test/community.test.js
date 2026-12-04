@@ -21,6 +21,26 @@ async function api(id, route, method = 'GET', body, photoUrl = '') {
   const result = await nativeFetch(base + route, { method, headers: { 'X-Telegram-Init-Data': auth(id, undefined, photoUrl), 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
   return { status: result.status, ...(await result.json()) };
 }
+async function imageApi(id, route, body, contentType = 'image/jpeg') {
+  const result = await nativeFetch(base + route, { method: 'POST', headers: { 'X-Telegram-Init-Data': auth(id), 'Content-Type': contentType }, body });
+  return { status: result.status, ...(await result.json()) };
+}
+function withJpegWidth(image, width) {
+  const copy = Buffer.from(image);
+  const frameMarkers = new Set([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf]);
+  let offset = 2;
+  while (offset < copy.length) {
+    if (copy[offset] !== 0xff) break;
+    while (copy[offset] === 0xff) offset++;
+    const marker = copy[offset++];
+    if (frameMarkers.has(marker)) {
+      copy.writeUInt16BE(width, offset + 5);
+      return copy;
+    }
+    offset += copy.readUInt16BE(offset);
+  }
+  throw new Error('JPEG frame marker not found');
+}
 const subscribe = (id, courtId = 'zelenka', enabled = true) => api(id, '/api/court-subscriptions', 'POST', { courtId, enabled });
 const recruit = (id, gameId, enabled = true) => api(id, `/api/games/${gameId}/recruit`, 'POST', { enabled });
 async function createGame(id = 1, capacity = 4, minutes = 60) {
@@ -47,6 +67,7 @@ before(async () => {
 });
 beforeEach(async () => {
   deliveries = []; failDelivery = false; duringDelivery = null;
+  await fs.rm(path.join(dir, 'profile-covers'), { recursive: true, force: true });
   for (const [file, value] of Object.entries({ 'games.json': [], 'checkins.json': {}, 'court-subscriptions.json': {}, 'profiles.json': {}, 'chat-messages.json': [], 'chat-blocks.json': {}, 'notifications.json': {} })) await write(file, value);
 });
 after(async () => {
@@ -76,6 +97,36 @@ test('profile returns only the Telegram photo URL verified from initData', async
 
   const unapprovedUrl = await api(2, '/api/profile', 'GET', undefined, 'https://example.com/avatar.jpg');
   assert.equal(unapprovedUrl.photoUrl, '');
+});
+
+test('profile cover uploads validate bounded JPEGs and remain available to public profile previews', async () => {
+  const image = await fs.readFile(path.join(__dirname, '../assets/courts/school8.jpg'));
+  assert.equal((await nativeFetch(base + '/api/profile/cover', { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: image })).status, 401);
+  assert.equal((await imageApi(717, '/api/profile/cover', image, 'image/png')).status, 415);
+  assert.equal((await imageApi(717, '/api/profile/cover', Buffer.from('not a JPEG'))).status, 400);
+  assert.equal((await imageApi(717, '/api/profile/cover', withJpegWidth(image, 1601))).status, 400);
+  assert.equal((await imageApi(717, '/api/profile/cover', Buffer.alloc(1_000_001))).status, 413);
+  assert.equal((await api(717, '/api/profile', 'POST', { cover: 'https://example.com/banner.jpg' })).status, 400);
+  assert.equal((await api(717, '/api/profile', 'POST', { cover: 'custom' })).status, 400);
+
+  const uploaded = await imageApi(717, '/api/profile/cover', image);
+  assert.equal(uploaded.status, 201);
+  assert.match(uploaded.coverImageId, /^[a-f0-9]{32}$/);
+  const saved = await api(717, '/api/profile', 'POST', { nickname: 'Игрок', cover: 'custom', coverImageId: uploaded.coverImageId });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.profile.cover, 'custom');
+  assert.equal(saved.profile.coverImageId, uploaded.coverImageId);
+  assert.equal((await api(718, '/api/profiles/717')).profile.coverImageId, uploaded.coverImageId);
+
+  const assetUrl = `/profile-covers/717-${uploaded.coverImageId}.jpg`;
+  const response = await nativeFetch(base + assetUrl);
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-type'), /image\/jpeg/);
+  assert.match(response.headers.get('cache-control'), /immutable/);
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), image);
+  assert.equal((await api(717, '/api/profile', 'POST', { cover: 'arena' })).profile.coverImageId, undefined);
+  assert.equal((await nativeFetch(base + assetUrl)).status, 404);
+  assert.equal((await nativeFetch(base + '/profile-covers/717-../../profiles.json')).status, 404);
 });
 
 test('court chats are isolated, validate court IDs and preserve the legacy global chat', async () => {

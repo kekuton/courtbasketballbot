@@ -14,8 +14,12 @@ const REPORTS_FILE = path.join(DATA_DIR, 'chat-reports.json');
 const TEAMS_FILE = path.join(DATA_DIR, 'teams.json');
 const CHECKINS_FILE = path.join(DATA_DIR, 'checkins.json');
 const SUBSCRIPTIONS_FILE = path.join(DATA_DIR, 'court-subscriptions.json');
+const PROFILE_COVERS_DIR = path.join(DATA_DIR, 'profile-covers');
 const CHECKIN_TTL = 2 * 60 * 60 * 1000;
 const RECRUIT_COOLDOWN = 30 * 60 * 1000;
+const MAX_PROFILE_COVER_BYTES = 1_000_000;
+const MAX_PROFILE_COVER_WIDTH = 1600;
+const MAX_PROFILE_COVER_HEIGHT = 1080;
 const CHECKIN_FORMATS = new Set(['Просто бросаю', '3×3', '5×5']);
 const PORT = Number(process.env.PORT || 8080);
 const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
@@ -51,6 +55,85 @@ function saveJsonFile(file, value) {
   });
   writes = task.catch(() => {});
   return task;
+}
+
+function readImageBody(req, maxBytes) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0, tooLarge = false;
+    req.on('data', chunk => {
+      if (tooLarge) return;
+      size += chunk.length;
+      if (size > maxBytes) {
+        tooLarge = true;
+        chunks.length = 0;
+      } else chunks.push(chunk);
+    });
+    req.on('end', () => tooLarge
+      ? reject(Object.assign(new Error('Изображение слишком большое'), { status: 413 }))
+      : resolve(Buffer.concat(chunks, size)));
+    req.on('error', reject);
+  });
+}
+
+function jpegDimensions(image) {
+  if (image.length < 4 || image[0] !== 0xff || image[1] !== 0xd8 || image[image.length - 2] !== 0xff || image[image.length - 1] !== 0xd9) return null;
+  const frameMarkers = new Set([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf]);
+  let offset = 2, dimensions = null;
+  while (offset < image.length) {
+    if (image[offset] !== 0xff) return null;
+    while (image[offset] === 0xff) offset++;
+    const marker = image[offset++];
+    if (marker === 0xd9) return null;
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) continue;
+    if (offset + 2 > image.length) return null;
+    const length = image.readUInt16BE(offset);
+    if (length < 2 || offset + length > image.length) return null;
+    if (marker === 0xda) return dimensions;
+    if (frameMarkers.has(marker)) {
+      if (length < 7) return null;
+      dimensions = { width: image.readUInt16BE(offset + 5), height: image.readUInt16BE(offset + 3) };
+    }
+    offset += length;
+  }
+  return null;
+}
+
+function profileCoverPath(userId, coverImageId) {
+  return path.join(PROFILE_COVERS_DIR, `${userId}-${coverImageId}.jpg`);
+}
+
+function cleanProfileCovers(userId, keepIds) {
+  const task = writes.then(() => cleanProfileCoversNow(userId, keepIds));
+  writes = task.catch(() => {});
+  return task;
+}
+
+async function saveProfileCover(userId, image) {
+  const coverImageId = crypto.randomBytes(16).toString('hex');
+  const task = writes.then(async () => {
+    const dimensions = jpegDimensions(image);
+    if (!dimensions || dimensions.width < 1 || dimensions.height < 1 ||
+        dimensions.width > MAX_PROFILE_COVER_WIDTH || dimensions.height > MAX_PROFILE_COVER_HEIGHT) {
+      throw Object.assign(new Error('Не удалось обработать изображение обложки'), { status: 400 });
+    }
+    await fs.mkdir(PROFILE_COVERS_DIR, { recursive: true, mode: 0o700 });
+    await fs.writeFile(profileCoverPath(userId, coverImageId), image, { flag: 'wx', mode: 0o600 });
+    const profiles = await readJsonFile(PROFILES_FILE, {});
+    await cleanProfileCoversNow(userId, [coverImageId, profiles[userId]?.coverImageId]);
+    return coverImageId;
+  });
+  writes = task.catch(() => {});
+  return task;
+}
+
+async function cleanProfileCoversNow(userId, keepIds) {
+  let files;
+  try { files = await fs.readdir(PROFILE_COVERS_DIR); }
+  catch (error) { if (error.code === 'ENOENT') return; throw error; }
+  const keep = new Set(keepIds.filter(id => /^[a-f0-9]{32}$/.test(id)).map(id => `${userId}-${id}.jpg`));
+  await Promise.all(files.filter(file => new RegExp(`^${userId}-[a-f0-9]{32}\\.jpg$`).test(file) && !keep.has(file))
+    .map(file => fs.unlink(path.join(PROFILE_COVERS_DIR, file))));
 }
 
 // Keep the read, mutation and atomic replacement in the same queue.
@@ -302,28 +385,49 @@ async function api(req, res, url) {
     return sendJson(res, 200, { profile: profiles[user.id] || null, photoUrl: user.photoUrl });
   }
 
+  if (req.method === 'POST' && url.pathname === '/api/profile/cover') {
+    if (req.headers['content-type']?.split(';', 1)[0].trim().toLowerCase() !== 'image/jpeg') {
+      return sendJson(res, 415, { error: 'Обложка должна быть изображением JPEG' });
+    }
+    const contentLength = Number(req.headers['content-length']);
+    if (Number.isFinite(contentLength) && contentLength > MAX_PROFILE_COVER_BYTES) {
+      return sendJson(res, 413, { error: 'Изображение слишком большое' });
+    }
+    const image = await readImageBody(req, MAX_PROFILE_COVER_BYTES);
+    if (!image.length) return sendJson(res, 400, { error: 'Выбери изображение обложки' });
+    const coverImageId = await saveProfileCover(user.id, image);
+    return sendJson(res, 201, { coverImageId });
+  }
+
   if (req.method === 'POST' && url.pathname === '/api/profile') {
     const body = await readBody(req);
     const profile = { nickname: String(body.nickname || '').trim().slice(0, 32), position: String(body.position || '').slice(0, 40), level: String(body.level || '').slice(0, 24), homeCourt: COURT_IDS.has(body.homeCourt) ? body.homeCourt : '' };
     const validPositions = new Set(['Любая позиция', 'Разыгрывающий', 'Атакующий защитник', 'Лёгкий форвард', 'Тяжёлый форвард', 'Центровой']);
     const validLevels = new Set(['Начинающий', 'Любитель', 'Опытный']);
     if ((profile.position && !validPositions.has(profile.position)) || (profile.level && !validLevels.has(profile.level))) return sendJson(res, 400, { error: 'Проверь данные профиля' });
-    const saved = await updateStore(PROFILES_FILE, {}, profiles => {
+    const saved = await updateStore(PROFILES_FILE, {}, async profiles => {
       const previous = profiles[user.id] || {};
       const interests = ['3×3', '5×5', 'Броски', 'Тренировки', 'Турниры'];
       const cover = body.cover ?? previous.cover ?? 'lines';
-      if (!['lines', 'night', 'sunset'].includes(cover)) throw Object.assign(new Error('Выбери обложку'), { status: 400 });
+      if (!['lines', 'night', 'sunset', 'hardwood', 'arena', 'dawn', 'custom'].includes(cover)) throw Object.assign(new Error('Выбери обложку'), { status: 400 });
       if (body.interests !== undefined && (!Array.isArray(body.interests) || body.interests.some(value => !interests.includes(value)))) throw Object.assign(new Error('Выбери интересы из списка'), { status: 400 });
       if (body.allowContact !== undefined && typeof body.allowContact !== 'boolean') throw Object.assign(new Error('Проверь настройку сообщений'), { status: 400 });
+      const coverImageId = body.coverImageId ?? previous.coverImageId ?? '';
+      if (cover === 'custom') {
+        if (typeof coverImageId !== 'string' || !/^[a-f0-9]{32}$/.test(coverImageId)) throw Object.assign(new Error('Загрузи изображение обложки'), { status: 400 });
+        try { await fs.access(profileCoverPath(user.id, coverImageId)); }
+        catch (error) { if (error.code === 'ENOENT') throw Object.assign(new Error('Загрузи изображение обложки ещё раз'), { status: 400 }); throw error; }
+      }
       profiles[user.id] = { ...profile,
         bio: String(body.bio ?? previous.bio ?? '').trim().slice(0, 280),
         availability: String(body.availability ?? previous.availability ?? '').trim().slice(0, 80),
         interests: body.interests ? [...new Set(body.interests)].slice(0, 5) : previous.interests || [],
-        cover, allowContact: body.allowContact ?? previous.allowContact ?? false,
+        cover, ...(cover === 'custom' ? { coverImageId } : {}), allowContact: body.allowContact ?? previous.allowContact ?? false,
         username: user.username, photoUrl: user.photoUrl
       };
       return profiles[user.id];
     });
+    await cleanProfileCovers(user.id, saved.cover === 'custom' ? [saved.coverImageId] : []);
     return sendJson(res, 200, { profile: saved });
   }
 
@@ -574,11 +678,15 @@ const server = http.createServer(async (req, res) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') return sendJson(res, 405, { error: 'Method not allowed' });
     let pathname = decodeURIComponent(url.pathname === '/' ? '/index.html' : url.pathname);
     // The app is self-contained. Never expose source, payment data or environment files.
-    if (pathname !== '/index.html' && !['/assets/courts/kristall.jpg', '/assets/courts/zelenka.jpg', '/assets/courts/school3.jpg', '/assets/courts/school8.jpg'].includes(pathname)) return sendJson(res, 404, { error: 'Not found' });
-    const file = path.resolve(ROOT, `.${pathname}`);
-    if (!file.startsWith(`${ROOT}${path.sep}`) || file.startsWith(`${DATA_DIR}${path.sep}`)) return sendJson(res, 403, { error: 'Forbidden' });
+    const profileCoverMatch = pathname.match(/^\/profile-covers\/(\d{1,16})-([a-f0-9]{32})\.jpg$/);
+    if (pathname !== '/index.html' && !['/assets/courts/kristall.jpg', '/assets/courts/zelenka.jpg', '/assets/courts/school3.jpg', '/assets/courts/school8.jpg'].includes(pathname) && !profileCoverMatch) return sendJson(res, 404, { error: 'Not found' });
+    const file = profileCoverMatch
+      ? profileCoverPath(profileCoverMatch[1], profileCoverMatch[2])
+      : path.resolve(ROOT, `.${pathname}`);
+    if (!profileCoverMatch && (!file.startsWith(`${ROOT}${path.sep}`) || file.startsWith(`${DATA_DIR}${path.sep}`))) return sendJson(res, 403, { error: 'Forbidden' });
     const content = await fs.readFile(file);
-    res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': pathname === '/index.html' ? 'no-cache' : 'public, max-age=86400', 'X-Content-Type-Options': 'nosniff' });
+    const cacheControl = pathname === '/index.html' ? 'no-cache' : profileCoverMatch ? 'public, max-age=31536000, immutable' : 'public, max-age=86400';
+    res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': cacheControl, 'X-Content-Type-Options': 'nosniff' });
     if (req.method === 'HEAD') return res.end();
     res.end(content);
   } catch (error) {
