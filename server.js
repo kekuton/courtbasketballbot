@@ -136,7 +136,7 @@ function verifyTelegramInitData(initData) {
   let user;
   try { user = JSON.parse(params.get('user') || 'null'); } catch { user = null; }
   if (!user || !Number.isSafeInteger(Number(user.id))) throw Object.assign(new Error('Telegram user is missing'), { status: 401 });
-  return { id: String(user.id), name: String(user.first_name || 'Игрок').slice(0, 64) };
+  return { id: String(user.id), name: String(user.first_name || 'Игрок').slice(0, 64), username: /^[a-zA-Z0-9_]{5,32}$/.test(user.username || '') ? user.username : '', photoUrl: /^https:\/\/t\.me\/i\/userpic\//.test(user.photo_url || '') ? user.photo_url : '' };
 }
 
 function readBody(req) {
@@ -256,16 +256,36 @@ async function api(req, res, url) {
     const validPositions = new Set(['Любая позиция', 'Разыгрывающий', 'Атакующий защитник', 'Лёгкий форвард', 'Тяжёлый форвард', 'Центровой']);
     const validLevels = new Set(['Начинающий', 'Любитель', 'Опытный']);
     if ((profile.position && !validPositions.has(profile.position)) || (profile.level && !validLevels.has(profile.level))) return sendJson(res, 400, { error: 'Проверь данные профиля' });
-    const profiles = await readJsonFile(PROFILES_FILE, {});
-    profiles[user.id] = profile;
-    await saveJsonFile(PROFILES_FILE, profiles);
-    return sendJson(res, 200, { profile });
+    const saved = await updateStore(PROFILES_FILE, {}, profiles => {
+      const previous = profiles[user.id] || {};
+      const interests = ['3×3', '5×5', 'Броски', 'Тренировки', 'Турниры'];
+      const cover = body.cover ?? previous.cover ?? 'lines';
+      if (!['lines', 'night', 'sunset'].includes(cover)) throw Object.assign(new Error('Выбери обложку'), { status: 400 });
+      if (body.interests !== undefined && (!Array.isArray(body.interests) || body.interests.some(value => !interests.includes(value)))) throw Object.assign(new Error('Выбери интересы из списка'), { status: 400 });
+      if (body.allowContact !== undefined && typeof body.allowContact !== 'boolean') throw Object.assign(new Error('Проверь настройку сообщений'), { status: 400 });
+      profiles[user.id] = { ...profile,
+        bio: String(body.bio ?? previous.bio ?? '').trim().slice(0, 280),
+        availability: String(body.availability ?? previous.availability ?? '').trim().slice(0, 80),
+        interests: body.interests ? [...new Set(body.interests)].slice(0, 5) : previous.interests || [],
+        cover, allowContact: body.allowContact ?? previous.allowContact ?? false,
+        username: user.username, photoUrl: user.photoUrl
+      };
+      return profiles[user.id];
+    });
+    return sendJson(res, 200, { profile: saved });
   }
 
   const publicProfileMatch = url.pathname.match(/^\/api\/profiles\/(\d{1,16})$/);
   if (req.method === 'GET' && publicProfileMatch) {
     const profiles = await readJsonFile(PROFILES_FILE, {});
-    return sendJson(res, 200, { userId: publicProfileMatch[1], profile: profiles[publicProfileMatch[1]] || null, plus: await courtPlus.publicStatus(publicProfileMatch[1]) });
+    const id = publicProfileMatch[1], saved = profiles[id], publicProfile = saved ? { ...saved, username: saved.allowContact ? saved.username : '' } : null;
+    const blocks = await readJsonFile(BLOCKS_FILE, {});
+    if (publicProfile && ((blocks[user.id] || []).includes(id) || (blocks[id] || []).includes(user.id))) {
+      publicProfile.username = '';
+      publicProfile.allowContact = false;
+    }
+    const teams = await readJsonFile(TEAMS_FILE, []);
+    return sendJson(res, 200, { userId: id, profile: publicProfile, teams: teams.filter(t => t.members.includes(id)).map(t => ({ name: t.name, members: t.members.length })), plus: await courtPlus.publicStatus(id) });
   }
 
   if (req.method === 'GET' && url.pathname === '/api/blocks') {
