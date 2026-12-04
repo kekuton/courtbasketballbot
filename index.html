@@ -251,6 +251,13 @@ svg.ui-icon { width: 21px; height: 21px; flex: 0 0 auto; fill: none; stroke: cur
 @media(max-width:600px){.social-cover{height:142px}.social-cover>span{left:20px;top:20px;font-size:9px}.social-profile .profile-main{padding:0 18px;grid-template-columns:78px minmax(0,1fr);gap:14px;margin-top:-28px}.social-profile .profile-avatar{width:78px;height:78px;border-width:4px;border-radius:22px}.social-profile .profile-main>div[style]{padding-top:38px}.social-profile .profile-name{font-size:24px}.social-profile .profile-edit{font-size:11px;margin:0;min-height:44px}.social-summary{padding:20px 18px}.social-profile .profile-editor{padding:20px 18px}.social-tabs{gap:0}.social-tabs button{font-size:11px;padding:14px 8px}.social-bio{font-size:13px!important}#playerModal .social-cover{margin:-42px -22px 0;height:150px}#playerModal .handle{position:relative;z-index:2;background:#ffffff60}.social-public-avatar{width:78px;height:78px}}
 
 .profile-stats-compact{grid-template-columns:repeat(2,minmax(0,1fr))}.profile-section[data-profile-section=about]{grid-column:1/-1}
+.social-contact-setting{padding:14px;border:1px solid var(--line);border-radius:10px;background:#ffffff03}
+.profile-visibility-card{position:relative;display:grid;grid-template-columns:42px minmax(0,1fr) 44px;align-items:center;gap:13px;margin:18px 0 16px;padding:15px;border:1px solid #485443;border-radius:12px;background:linear-gradient(115deg,#2b3129,#222827);cursor:pointer;transition:border-color .2s,background .2s}
+.profile-visibility-card:hover{border-color:#718064}.profile-visibility-card.is-private{border-color:#55483e;background:linear-gradient(115deg,#302a25,#242827)}
+.profile-visibility-icon{display:grid;place-items:center;width:42px;height:42px;border-radius:12px;background:#ff71451a;color:var(--orange)}.profile-visibility-icon .ui-icon{width:20px;height:20px}
+.profile-visibility-copy{display:grid;gap:4px;min-width:0}.profile-visibility-copy strong{font-size:13px;font-weight:700;color:var(--ink)}.profile-visibility-copy small{font-size:11px;line-height:1.55;color:var(--muted)}
+.profile-visibility-card input{position:absolute;width:1px;height:1px;opacity:0}.profile-visibility-switch{position:relative;width:44px;height:26px;border-radius:20px;background:#50574e;transition:background .2s}.profile-visibility-switch:after{content:'';position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#eef0e9;box-shadow:0 1px 3px #0005;transition:transform .2s}.profile-visibility-card input:checked+.profile-visibility-switch{background:var(--green)}.profile-visibility-card input:checked+.profile-visibility-switch:after{transform:translateX(18px)}.profile-visibility-card input:focus-visible+.profile-visibility-switch{outline:2px solid var(--orange);outline-offset:3px}
+@media(max-width:600px){.profile-visibility-card{grid-template-columns:38px minmax(0,1fr);gap:11px;padding:13px}.profile-visibility-icon{width:38px;height:38px;grid-column:1;grid-row:1}.profile-visibility-copy{grid-column:2;grid-row:1}.profile-visibility-switch{grid-column:2;justify-self:end}.profile-visibility-copy small{font-size:10px}}
 .theme-toggle{display:grid;place-items:center;flex:0 0 44px;width:44px;height:44px;border:1px solid var(--line);border-radius:50%;background:var(--panel);color:var(--ink)}
 :root[data-theme=light]{color-scheme:light;--bg:#f4f3ef;--paper:#f4f3ef;--panel:#fff;--panel-raised:#eeede8;--card:#fff;--ink:#202624;--muted:#626b67;--line:#d5d9d2;--orange:#c4401b;--orange-dark:#a83112;--green:#417324;--blue:#e8ede7}
 html[data-theme=light] :is(.location,.hero-copy .eyebrow,.court-on-map,.court-activity,.games-note,.format-pill,.social-tags span){color:var(--muted)}
@@ -263,6 +270,7 @@ html[data-theme=light] :is(.game-join.joined,.notification-toggle[aria-pressed=t
 html[data-theme=light] .social-actions .profile-edit:first-child{background:var(--ink);color:#fff}
 html[data-theme=light] .sidebar{background:var(--bg)}html[data-theme=light] .navitem:not(.active):hover,html[data-theme=light] .card:hover{background:#e6e9e2;color:var(--ink)}
 html[data-theme=light] .social-tags span{background:#f1f3ed;border-color:var(--line)}html[data-theme=light] .social-profile .profile-avatar{border-color:var(--panel)}
+html[data-theme=light] .profile-visibility-card{background:linear-gradient(115deg,#f1f3ed,#fff);border-color:var(--line)}html[data-theme=light] .profile-visibility-card.is-private{background:linear-gradient(115deg,#fff1e8,#fff9f4);border-color:#e2c7b5}html[data-theme=light] .profile-visibility-switch{background:#8c9588}
 html[data-theme=light] .plus-entry{background:linear-gradient(115deg,#fff1d9,#fffaf2);border-color:#d4ad72;color:#30271b}html[data-theme=light] .plus-entry small{color:#79613e}html[data-theme=light] .plus-entry-arrow{color:#865120}
 html[data-theme=light] :is(.plus-sheet h3 span,.plus-price>b span,.plus-numbers b,.plus-month b,.plus-support,.plus-terms a,.plus-terms summary){color:#87521d}html[data-theme=light] .plus-lead{color:#30271b!important}html[data-theme=light] .plus-sheet .eyebrow{color:#87521d}html[data-theme=light] .plus-benefits>div>span{background:#fff1d9;color:#87521d;border-color:#d4ad72}
 html[data-theme=light] .plus-ember{--plus-accent:#a74b1d}html[data-theme=light] .plus-electric{--plus-accent:#6050bb}html[data-theme=light] .plus-court{--plus-accent:#497629}
@@ -609,6 +617,7 @@ html[data-theme=light] .detail-actions button:not(.secondary){color:#fff}
     function socialTags(profile){return [profile.position,profile.level,...(profile.interests||[])].filter(Boolean).map(tag=>`<span>${escapeChat(tag)}</span>`).join('')}
     function setupSocialProfile(){
       const panel=document.getElementById('profilePanel');
+      panel.querySelector('.profile-editor > .profile-empty')?.remove();
       panel.querySelectorAll('.profile-section').forEach((section,index)=>{section.dataset.profileSection=['achievements','teams','games','about'][index]||'about'});
       const selectSection=value=>{profileSection=value;panel.querySelectorAll('[data-profile-section]').forEach(section=>section.hidden=section.dataset.profileSection!==value);panel.querySelectorAll('[data-profile-tab]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.profileTab===value)))};
       panel.querySelectorAll('[data-profile-tab]').forEach(button=>button.onclick=()=>selectSection(button.dataset.profileTab));selectSection(profileSection);
@@ -617,11 +626,21 @@ html[data-theme=light] .detail-actions button:not(.secondary){color:#fff}
       applySocialCover(panel.querySelector('.social-cover'),profilePrefs,playerId,pendingProfileCover?.dataUrl);
       document.getElementById('profileAllowContact').checked=Boolean(profilePrefs.allowContact);
       const contactSetting=document.getElementById('profileAllowContact').closest('label');
-      const visibilitySetting=document.createElement('label');visibilitySetting.className='social-contact-setting';
+      const visibilitySetting=document.createElement('label');visibilitySetting.className='profile-visibility-card';
+      const visibilityIcon=document.createElement('span');visibilityIcon.className='profile-visibility-icon';visibilityIcon.innerHTML=uiIcon('shield');
+      const visibilityCopy=document.createElement('span');visibilityCopy.className='profile-visibility-copy';
+      const visibilityTitle=document.createElement('strong');
+      const visibilityHint=document.createElement('small');
       const visibilityToggle=document.createElement('input');visibilityToggle.id='profileVisibility';visibilityToggle.type='checkbox';visibilityToggle.checked=profilePrefs.profileVisibility!=='closed';
-      const visibilityCopy=document.createElement('span');visibilityCopy.textContent='Открытый профиль';
-      const visibilityHint=document.createElement('small');visibilityHint.textContent='Если выключить, другим останутся видны только имя и фото. Разрешение на сообщения в Telegram настраивается отдельно.';
-      visibilityCopy.append(visibilityHint);visibilitySetting.append(visibilityToggle,visibilityCopy);contactSetting.after(visibilitySetting);
+      const visibilitySwitch=document.createElement('span');visibilitySwitch.className='profile-visibility-switch';visibilitySwitch.setAttribute('aria-hidden','true');
+      const updateVisibilitySetting=()=>{
+        const isOpen=visibilityToggle.checked;
+        visibilitySetting.classList.toggle('is-private',!isOpen);
+        visibilityTitle.textContent=isOpen?'Профиль открыт':'Профиль закрыт';
+        visibilityHint.textContent=isOpen?'Игрокам доступны описание, интересы, площадка и остальные разделы.':'В игре и чате видны только имя и фото. Telegram-контакт настраивается отдельно.';
+      };
+      visibilityToggle.onchange=updateVisibilitySetting;updateVisibilitySetting();
+      visibilityCopy.append(visibilityTitle,visibilityHint);visibilitySetting.append(visibilityIcon,visibilityCopy,visibilityToggle,visibilitySwitch);contactSetting.after(visibilitySetting);
       panel.querySelectorAll('[data-interest]').forEach(input=>input.checked=(profilePrefs.interests||[]).includes(input.value));
       document.getElementById('profilePreview').onclick=()=>telegramInitData?showPlayerProfile(playerId,null,profilePrefs.nickname):toast('Публичный профиль доступен через Telegram');
       document.getElementById('profileCancel').onclick=()=>{pendingProfileCover=null;renderProfile()};
