@@ -260,7 +260,6 @@ svg.ui-icon { width: 21px; height: 21px; flex: 0 0 auto; fill: none; stroke: cur
         <button class="navitem active" id="mapNav" aria-label="Площадки" aria-current="page"><svg class="ui-icon" aria-hidden="true"><use href="#icon-map"></use></svg><span class="nav-text">Площадки</span></button>
         <button class="navitem" id="gamesNav" aria-label="Игры"><svg class="ui-icon" aria-hidden="true"><use href="#icon-ball"></use></svg><span class="nav-text">Игры</span></button>
         <button class="navitem" id="chatNav" aria-label="Общий чат"><svg class="ui-icon" aria-hidden="true"><use href="#icon-chat"></use></svg><span class="nav-text">Чат игроков</span></button>
-        <button class="navitem" id="savedNav" aria-label="Избранное"><svg class="ui-icon" aria-hidden="true"><use href="#icon-heart"></use></svg><span class="nav-text">Избранное</span><span class="nav-count" id="savedCount">0</span></button>
         <button class="navitem" id="profileNav" aria-label="Мой профиль"><svg class="ui-icon" aria-hidden="true"><use href="#icon-user"></use></svg><span class="nav-text">Мой профиль</span></button>
       </div>
       <div class="sidebar-bottom">
@@ -577,12 +576,12 @@ svg.ui-icon { width: 21px; height: 21px; flex: 0 0 auto; fill: none; stroke: cur
     function uiIcon(name){return `<svg class="ui-icon" aria-hidden="true"><use href="#icon-${name}"></use></svg>`}
     let pendingCourtFocus=null,userPosition=null,geoRequest=null;const visibleMarkerIds=new Set();
     function setNavigation(tab){
-      const ids={map:'mapNav',saved:'savedNav',games:'gamesNav',chat:'chatNav',profile:'profileNav'};
-      const names={map:'Площадки',saved:'Избранное',games:'Игры',chat:'Чат игроков',profile:'Мой профиль'};
+      const ids={map:'mapNav',games:'gamesNav',chat:'chatNav',profile:'profileNav'};
+      const names={map:'Площадки',games:'Игры',chat:'Чат игроков',profile:'Мой профиль'};
       document.querySelectorAll('.navitem').forEach(button=>{const active=button.id===ids[tab];button.classList.toggle('active',active);if(active)button.setAttribute('aria-current','page');else button.removeAttribute('aria-current')});
       document.getElementById('pageTitle').textContent=names[tab];
       const skip=document.querySelector('.skip-link');skip.href=tab==='games'?'#gamesPanel':tab==='chat'?'#chatPanel':tab==='profile'?'#profilePanel':'#discovery';
-      skip.textContent=tab==='map'||tab==='saved'?'Перейти к площадкам':'Перейти к разделу';
+      skip.textContent=tab==='map'?'Перейти к площадкам':'Перейти к разделу';
     }
     function setCourtView(view){
       document.getElementById('discovery').dataset.view=view;
@@ -592,7 +591,7 @@ svg.ui-icon { width: 21px; height: 21px; flex: 0 0 auto; fill: none; stroke: cur
     function normalizeSearch(value){return String(value).toLocaleLowerCase('ru').replace(/ё/g,'е').trim()}
     function getVisibleCourts(){
       const query=normalizeSearch(document.getElementById('courtSearch').value);
-      return courts.filter(c=>(activeFilter==='all'||(activeFilter==='active'&&c.online)||(activeFilter==='near'&&Number.isFinite(c.distanceKm)&&c.distanceKm<2))&&(currentTab!=='saved'||c.saved)&&(!query||normalizeSearch(c.name+' '+c.short+' '+c.address).includes(query))).sort((a,b)=>activeFilter==='near'?a.distanceKm-b.distanceKm:0);
+      return courts.filter(c=>(activeFilter==='all'||(activeFilter==='active'&&c.online)||(activeFilter==='near'&&Number.isFinite(c.distanceKm)&&c.distanceKm<2))&&(!query||normalizeSearch(c.name+' '+c.short+' '+c.address).includes(query))).sort((a,b)=>activeFilter==='near'?a.distanceKm-b.distanceKm:0);
     }
     function syncMapPins(shown){
       if(!map)return;const ids=new Set(shown.map(c=>c.id));
@@ -602,12 +601,11 @@ svg.ui-icon { width: 21px; height: 21px; flex: 0 0 auto; fill: none; stroke: cur
       updatePresence();syncPresenceControls();
       const shown=getVisibleCourts(),query=document.getElementById('courtSearch').value.trim();syncMapPins(shown);
       document.getElementById('activeCount').textContent=String(shown.length).padStart(2,'0');
-      document.getElementById('savedCount').textContent=courts.filter(c=>c.saved).length;
       document.getElementById('heroCourtCount').textContent=String(courts.length).padStart(2,'0');
-      document.getElementById('directorySummary').textContent=query?`Результатов поиска: ${shown.length}`:currentTab==='saved'?'Твои площадки всегда под рукой':`${courts.length} площадок · Южно-Сахалинск`;
+      document.getElementById('directorySummary').textContent=query?`Результатов поиска: ${shown.length}`:`${courts.length} площадок · Южно-Сахалинск`;
       if(!shown.length&&activeFilter==='active'&&telegramInitData&&(!presenceReady||presenceError)){list.innerHTML='<div class="empty"><b>Статус пока недоступен</b><p>Обнови отметки или выбери все площадки.</p><button class="btn btn-outline" id="retryActivity">Обновить статус</button></div>';document.getElementById('retryActivity').onclick=loadActivity;return}
-      if(!shown.length){const title=query?'Такой площадки пока нет':currentTab==='saved'?'Сохрани свой корт':activeFilter==='near'?'Рядом пока пусто':'Будешь первым?';const description=query?'Попробуй другое название или адрес.':currentTab==='saved'?'Нажми на сердечко у площадки — она появится здесь.':activeFilter==='near'?'В радиусе 2 км нет площадок из нашего каталога.':'Сейчас нет отметок об игре. Выбери площадку и выходи играть.';
-        list.innerHTML=`<div class="empty">${uiIcon(query?'search':currentTab==='saved'?'heart':'ball')}<b>${title}</b><p>${description}</p><button class="btn btn-outline" id="resetCourtSearch">Все площадки ${uiIcon('arrow-right')}</button></div>`;
+      if(!shown.length){const title=query?'Такой площадки пока нет':activeFilter==='near'?'Рядом пока пусто':'Будешь первым?';const description=query?'Попробуй другое название или адрес.':activeFilter==='near'?'В радиусе 2 км нет площадок из нашего каталога.':'Сейчас нет отметок об игре. Выбери площадку и выходи играть.';
+        list.innerHTML=`<div class="empty">${uiIcon(query?'search':'ball')}<b>${title}</b><p>${description}</p><button class="btn btn-outline" id="resetCourtSearch">Все площадки ${uiIcon('arrow-right')}</button></div>`;
         document.getElementById('resetCourtSearch').onclick=()=>openMap();return;
       }
       list.innerHTML=shown.map((c,index)=>{const number=String(courts.indexOf(c)+1).padStart(2,'0');return `<article class="card" style="--order:${Math.min(index,5)}" data-id="${c.id}"><div class="card-head"><button class="court-open" data-open-court="${c.id}" aria-label="Открыть: ${escapeChat(c.name)}"><span class="court-number">${number}</span><span class="court-info"><strong>${escapeChat(c.short)}</strong><span class="address">${escapeChat(c.address)}${c.distance?' · '+escapeChat(c.distance):''}</span></span></button><button class="favorite ${c.saved?'saved':''}" data-fav="${c.id}" aria-label="${c.saved?'Убрать из':'Добавить в'} избранное: ${escapeChat(c.short)}" aria-pressed="${c.saved}">${uiIcon('heart')}</button></div><div class="card-bottom"><span class="court-activity ${c.online&&!presenceError?'active':''}"><span class="activity-dot"></span>${telegramInitData&&(!presenceReady||presenceError)?(presenceError?'Статус недоступен':'Загружаем статус…'):c.count?c.count+' игроков на площадке':'Пока без отметок'}</span><button class="court-on-map" data-map-court="${c.id}">На карте ${uiIcon('arrow-up-right')}</button></div></article>`}).join('');
@@ -658,15 +656,15 @@ svg.ui-icon { width: 21px; height: 21px; flex: 0 0 auto; fill: none; stroke: cur
       holder.querySelectorAll('[data-share-game]').forEach(button=>button.onclick=()=>shareGame(button.dataset.shareGame));
       holder.querySelectorAll('[data-recruit]').forEach(button=>button.onclick=()=>toggleRecruitment(button.dataset.recruit,button));
     }
-    function openMap(saved=false){
-      stopChatRefresh();currentTab=saved?'saved':'map';setNavigation(currentTab);
+    function openMap(){
+      stopChatRefresh();currentTab='map';setNavigation(currentTab);
       document.querySelector('.app').classList.remove('games-mode','profile-mode','chat-mode');
-      document.querySelector('.nearby-head h2').innerHTML=`${saved?'Сохранённые':'Все площадки'} <span id="activeCount"></span>`;
-      document.getElementById('discoveryHeading').innerHTML=(saved?'Твои любимые корты':'Найди свой корт')+'<span style="color:var(--orange)">.</span>';
-      document.querySelector('.filters').style.display=saved?'none':'flex';
+      document.querySelector('.nearby-head h2').innerHTML=`Все площадки <span id="activeCount"></span>`;
+      document.getElementById('discoveryHeading').innerHTML='Найди свой корт'+'<span style="color:var(--orange)">.</span>';
+      document.querySelector('.filters').style.display='flex';
       activeFilter='all';document.getElementById('courtSearch').value='';
       document.querySelectorAll('.chip').forEach(button=>{const active=button.dataset.filter==='all';button.classList.toggle('active',active);button.setAttribute('aria-pressed',String(active))});
-      render();setCourtView(saved?'list':'map');initMap();loadActivity();
+      render();setCourtView('map');initMap();loadActivity();
     }
     function showMapError(){
       mapLoading=false;document.getElementById('realMap').innerHTML=`<div class="map-state">${uiIcon('map')}<strong>Карта не загрузилась</strong><span>Площадки доступны в списке. Можно попробовать загрузить карту ещё раз.</span><button id="retryMap">Попробовать снова</button><button id="errorShowList">Открыть список</button></div>`;
@@ -690,7 +688,7 @@ svg.ui-icon { width: 21px; height: 21px; flex: 0 0 auto; fill: none; stroke: cur
       document.getElementById('locateBtn').onclick=()=>locateUser(true);
       document.getElementById('refreshBtn').onclick=()=>{render();toast('Список площадок обновлён')};
       document.querySelectorAll('.chip').forEach(button=>button.onclick=async()=>{if(button.dataset.filter==='near'&&!userPosition){if(!await locateUser(false))return}activeFilter=button.dataset.filter;document.querySelectorAll('.chip').forEach(chip=>{const active=chip===button;chip.classList.toggle('active',active);chip.setAttribute('aria-pressed',String(active))});render()});
-      document.querySelectorAll('.navitem').forEach(button=>button.onclick=()=>{if(button.id==='gamesNav')openGames();else if(button.id==='chatNav')openChat();else if(button.id==='profileNav')openProfile();else openMap(button.id==='savedNav');window.scrollTo({top:0,behavior:motionBehavior()})});
+      document.querySelectorAll('.navitem').forEach(button=>button.onclick=()=>{if(button.id==='gamesNav')openGames();else if(button.id==='chatNav')openChat();else if(button.id==='profileNav')openProfile();else openMap();window.scrollTo({top:0,behavior:motionBehavior()})});
       if(telegramApp){try{telegramApp.setHeaderColor?.('#111315');telegramApp.setBackgroundColor?.('#111315')}catch(error){console.warn('COURT theme:',error)}}
       let currentModal=null,returnFocus=null;
       const overlays=[...document.querySelectorAll('.overlay')];
@@ -832,7 +830,7 @@ svg.ui-icon { width: 21px; height: 21px; flex: 0 0 auto; fill: none; stroke: cur
       if(document.hidden)return;
       if(currentTab==='games')await loadSharedGames();
       if(currentTab==='chat')await loadChat();
-      if(['map','saved','profile'].includes(currentTab)||document.getElementById('detailModal').classList.contains('show'))await loadActivity();
+      if(['map','profile'].includes(currentTab)||document.getElementById('detailModal').classList.contains('show'))await loadActivity();
       if(!telegramInitData){updatePresence();render();if(document.getElementById('detailModal').classList.contains('show'))refreshCourtDetail()}
     }
     function scheduleCommunityRefresh(){clearTimeout(communityTimer);if(!document.hidden)communityTimer=setTimeout(async()=>{await refreshCommunity();scheduleCommunityRefresh()},20000)}
