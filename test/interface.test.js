@@ -123,8 +123,7 @@ test('court details open the matching court chat without changing the global cha
 });
 
 test('court chat loads and sends through the scoped chat endpoint', async () => {
-  assert.match(html, /\.chat-row\.mine\{justify-content:flex-end\}/);
-  assert.doesNotMatch(html, /\.chat-row\.mine\{[^}]*row-reverse/);
+  assert.match(html, /\.chat-row\.mine\{justify-content:flex-start;flex-direction:row-reverse\}/);
   assert.match(html, /\.chat-avatar\{width:48px;height:48px;flex:0 0 48px/);
   assert.match(html, /\.chat-avatar\{width:42px;height:42px;flex-basis:42px/);
   const failedAvatar = { parentElement: { dataset: { initial: 'И' }, textContent: '' }, dataset: { initial: 'И' }, onerror: null };
