@@ -14,26 +14,49 @@ function functionSource(name) {
 }
 function sandbox(telegramInitData = 'signed-test-user') {
   const nodes = new Map(), writes = [], applied = [];
-  const doc = { hidden: false, getElementById(id) { if (!nodes.has(id)) nodes.set(id, { value: '', textContent: '', innerHTML: '', classList: { contains: () => false, toggle: () => {} }, querySelectorAll: () => [], setAttribute: () => {} }); return nodes.get(id); } };
-  const ctx = vm.createContext({ telegramInitData, courts: [{ id: 'gorky', short: 'Горького', name: 'Площадка', address: 'Горького', surface: 'Открытая' }, { id: 'kristall', short: 'Кристалл' }], checkedIn: null, playerId: '1', selectedCourtId: 'gorky', selectedFormat: '3×3', profilePrefs: {}, currentTab: 'map', document: doc, localStorage: { removeItem: key => writes.push(key), setItem: (key, value) => writes.push([key, value]) }, render: () => {}, toast: () => {}, updateSubscriptionButton: () => {}, applyActivity: value => applied.push(value), uiIcon: () => '<svg></svg>', console, Date, Set, Math });
+  const doc = { hidden: false, getElementById(id) { if (!nodes.has(id)) nodes.set(id, { value: '', textContent: '', innerHTML: '', dataset: {}, classList: { contains: () => false, toggle: () => {} }, querySelectorAll: () => [], setAttribute: () => {} }); return nodes.get(id); } };
+  const ctx = vm.createContext({ telegramInitData, courts: [{ id: 'zelenka', short: 'Зелёнка', name: 'Площадка', address: 'Зелёнка', surface: 'Открытая' }, { id: 'kristall', short: 'Кристалл' }], checkedIn: null, playerId: '1', selectedCourtId: 'zelenka', selectedFormat: '3×3', profilePrefs: {}, currentTab: 'map', document: doc, localStorage: { removeItem: key => writes.push(key), setItem: (key, value) => writes.push([key, value]) }, render: () => {}, refreshCourtGame: () => {}, toast: () => {}, updateSubscriptionButton: () => {}, applyActivity: value => applied.push(value), uiIcon: () => '<svg></svg>', console, Date, Set, Math });
   const variables = script.slice(script.indexOf('    let presenceSnapshot='), script.indexOf('    function updatePresence()'));
   vm.runInContext(variables, ctx);
-  for (const name of ['updatePresence', 'syncPresenceControls', 'loadActivity', 'checkIn', 'refreshCourtDetail', 'playersNeeded', 'recruitmentControls', 'escapeChat']) vm.runInContext(functionSource(name), ctx);
+  for (const name of ['updatePresence', 'syncPresenceControls', 'loadActivity', 'checkIn', 'courtVisual', 'refreshCourtDetail', 'playersNeeded', 'recruitmentControls', 'escapeChat']) vm.runInContext(functionSource(name), ctx);
   return { ctx, nodes, writes, applied, run: code => vm.runInContext(code, ctx) };
 }
 
 test('complete application script compiles', () => { new vm.Script(script); });
 
+test('Zelenka uses the verified location and photo; browser records migrate from Gorky', () => {
+  const start = script.indexOf('const courts=['), end = script.indexOf('];', start) + 2;
+  const courts = vm.runInNewContext(`${script.slice(start, end)};courts`, {});
+  const zelenka = courts.find(court => court.id === 'zelenka');
+  assert.equal(zelenka.short, 'Зелёнка');
+  assert.equal(zelenka.photo, 'assets/courts/zelenka.jpg');
+  assert.deepEqual([zelenka.lat, zelenka.lng], [46.941696, 142.750085]);
+
+  const storage = new Map([
+    ['court-checkin', JSON.stringify({ courtId: 'gorky', format: '3×3' })],
+    ['court-games', JSON.stringify([{ courtId: 'gorky' }, { courtId: 'kristall' }])],
+    ['court-favorites', JSON.stringify(['gorky', 'zelenka', 'kristall'])]
+  ]);
+  const ctx = vm.createContext({ localStorage: { getItem: key => storage.get(key) || null, setItem: (key, value) => storage.set(key, value) } });
+  const migrationStart = script.indexOf('    function migrateLegacyCourtReferences(){');
+  const migrationEnd = script.indexOf('    migrateLegacyCourtReferences();', migrationStart);
+  vm.runInContext(script.slice(migrationStart, migrationEnd), ctx);
+  vm.runInContext('migrateLegacyCourtReferences()', ctx);
+  assert.equal(JSON.parse(storage.get('court-checkin')).courtId, 'zelenka');
+  assert.deepEqual(JSON.parse(storage.get('court-games')).map(game => game.courtId), ['zelenka', 'kristall']);
+  assert.deepEqual(JSON.parse(storage.get('court-favorites')), ['zelenka', 'kristall']);
+});
+
 test('shared presence expires using server time and does not restore a browser check-in', () => {
   const s = sandbox();
-  s.run("presenceClockOffset=60000;presenceSnapshot={courts:[{courtId:'gorky',players:[{userId:'2',updatedAt:Date.now(),expiresAt:Date.now()+30000},{userId:'3',updatedAt:Date.now(),expiresAt:Date.now()+120000}]}]};checkedIn={courtId:'gorky',expiresAt:Date.now()+30000};updatePresence()");
+  s.run("presenceClockOffset=60000;presenceSnapshot={courts:[{courtId:'zelenka',players:[{userId:'2',updatedAt:Date.now(),expiresAt:Date.now()+30000},{userId:'3',updatedAt:Date.now(),expiresAt:Date.now()+120000}]}]};checkedIn={courtId:'zelenka',expiresAt:Date.now()+30000};updatePresence()");
   assert.equal(s.run('checkedIn'), null); assert.equal(s.run('courts[0].count'), 1); assert.equal(s.run('courts[0].livePlayers[0].userId'), '3');
   assert.equal(s.run('courts[1].count'), 0); assert.equal(s.writes.length, 0);
 });
 
 test('preview check-ins stay local and expire', () => {
   const s = sandbox('');
-  s.run("checkedIn={courtId:'gorky',time:Date.now()-7200001};updatePresence()");
+  s.run("checkedIn={courtId:'zelenka',time:Date.now()-7200001};updatePresence()");
   assert.equal(s.run('checkedIn'), null); assert.equal(s.run('courts[0].count'), 0); assert.deepEqual(s.writes, ['court-checkin']);
 });
 
@@ -48,7 +71,7 @@ test('an old activity response cannot undo a new check-in, and hidden/busy scree
 
 test('a failed shared check-in does not fabricate a local success', async () => {
   const s = sandbox(); s.ctx.gamesApi = async () => { throw new Error('offline'); };
-  assert.equal(await s.run("checkIn('gorky')"), false); assert.equal(s.run('checkedIn'), null); assert.equal(s.writes.length, 0); assert.equal(s.run('checkinBusy'), false);
+  assert.equal(await s.run("checkIn('zelenka')"), false); assert.equal(s.run('checkedIn'), null); assert.equal(s.writes.length, 0); assert.equal(s.run('checkinBusy'), false);
 });
 
 test('public player names are escaped in the court panel', () => {

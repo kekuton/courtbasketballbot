@@ -20,9 +20,9 @@ const CHECKIN_FORMATS = new Set(['Просто бросаю', '3×3', '5×5']);
 const PORT = Number(process.env.PORT || 8080);
 const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
 const MAX_AUTH_AGE = 12 * 60 * 60;
-const COURT_IDS = new Set(['gorky', 'kristall', 'school8', 'school3', 'school11', 'school14', 'school23', 'amurskaya']);
+const COURT_IDS = new Set(['zelenka', 'kristall', 'school8', 'school3', 'school11', 'school14', 'school23', 'amurskaya']);
 const FORMATS = new Set(['3×3', '5×5', 'Броски']);
-const COURT_LABELS = { gorky: 'площадка на улице Горького', kristall: 'Дворец спорта «Кристалл»', school8: 'площадка СОШ №8', school3: 'площадка СОШ №3', school11: 'площадка СОШ №11', school14: 'площадка СОШ №14', school23: 'площадка СОШ №23', amurskaya: 'площадка Амурская × Поповича' };
+const COURT_LABELS = { zelenka: 'площадка «Зелёнка»', kristall: 'Дворец спорта «Кристалл»', school8: 'площадка СОШ №8', school3: 'площадка СОШ №3', school11: 'площадка СОШ №11', school14: 'площадка СОШ №14', school23: 'площадка СОШ №23', amurskaya: 'площадка Амурская × Поповича' };
 
 let writes = Promise.resolve();
 const chatRate = new Map();
@@ -114,6 +114,22 @@ function updateGames(mutator) {
   });
   writes = task.catch(() => {});
   return task;
+}
+
+async function migrateLegacyCourtReferences() {
+  await updateGames(games => {
+    for (const game of games) if (game.courtId === 'gorky') game.courtId = 'zelenka';
+  });
+  await updateStore(CHECKINS_FILE, {}, checkins => {
+    for (const entry of Object.values(checkins)) if (entry?.courtId === 'gorky') entry.courtId = 'zelenka';
+  });
+  await updateStore(SUBSCRIPTIONS_FILE, {}, subscriptions => {
+    for (const [userId, courtIds] of Object.entries(subscriptions)) {
+      if (Array.isArray(courtIds) && courtIds.includes('gorky')) {
+        subscriptions[userId] = [...new Set(courtIds.map(courtId => courtId === 'gorky' ? 'zelenka' : courtId))];
+      }
+    }
+  });
 }
 
 function verifyTelegramInitData(initData) {
@@ -522,7 +538,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') return sendJson(res, 405, { error: 'Method not allowed' });
     let pathname = decodeURIComponent(url.pathname === '/' ? '/index.html' : url.pathname);
     // The app is self-contained. Never expose source, payment data or environment files.
-    if (pathname !== '/index.html' && pathname !== '/assets/courts/kristall.jpg') return sendJson(res, 404, { error: 'Not found' });
+    if (pathname !== '/index.html' && !['/assets/courts/kristall.jpg', '/assets/courts/zelenka.jpg'].includes(pathname)) return sendJson(res, 404, { error: 'Not found' });
     const file = path.resolve(ROOT, `.${pathname}`);
     if (!file.startsWith(`${ROOT}${path.sep}`) || file.startsWith(`${DATA_DIR}${path.sep}`)) return sendJson(res, 403, { error: 'Forbidden' });
     const content = await fs.readFile(file);
@@ -536,19 +552,27 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+async function startServer() {
+  await migrateLegacyCourtReferences();
+  server.listen(PORT, '0.0.0.0', () => {
+    console.log(`COURT server listening on :${PORT}`);
+    scanGameReminders();
+    const reminderTimer = setInterval(scanGameReminders, 60_000);
+    reminderTimer.unref();
+    scanRecruitmentAlerts();
+    const recruitmentTimer = setInterval(scanRecruitmentAlerts, 15_000);
+    recruitmentTimer.unref();
+    courtPlus.start().catch(() => console.warn('COURT Plus: payment setup failed; purchases disabled. Restart to retry.'));
+  });
+}
+
 if (require.main === module && process.argv[2] === '--plus-payments') {
   courtPlus.adminPayments().then(rows => console.log(JSON.stringify(rows, null, 2))).catch(error => { console.error(error.message); process.exitCode = 1; });
 } else if (require.main === module && process.argv[2] === '--plus-refund') {
   courtPlus.requestAdminRefund(process.argv[3]).then(console.log).catch(error => { console.error(error.message); process.exitCode = 1; });
-} else if (require.main === module) server.listen(PORT, '0.0.0.0', () => {
-  console.log(`COURT server listening on :${PORT}`);
-  scanGameReminders();
-  const reminderTimer = setInterval(scanGameReminders, 60_000);
-  reminderTimer.unref();
-  scanRecruitmentAlerts();
-  const recruitmentTimer = setInterval(scanRecruitmentAlerts, 15_000);
-  recruitmentTimer.unref();
-  courtPlus.start().catch(() => console.warn('COURT Plus: payment setup failed; purchases disabled. Restart to retry.'));
+} else if (require.main === module) startServer().catch(error => {
+  console.error('COURT server failed to migrate legacy court references:', error);
+  process.exitCode = 1;
 });
 
-module.exports = { server, scanRecruitmentAlerts, scanGameReminders };
+module.exports = { server, scanRecruitmentAlerts, scanGameReminders, migrateLegacyCourtReferences };

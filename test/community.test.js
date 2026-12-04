@@ -19,10 +19,10 @@ async function api(id, route, method = 'GET', body) {
   const result = await nativeFetch(base + route, { method, headers: { 'X-Telegram-Init-Data': auth(id), 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
   return { status: result.status, ...(await result.json()) };
 }
-const subscribe = (id, courtId = 'gorky', enabled = true) => api(id, '/api/court-subscriptions', 'POST', { courtId, enabled });
+const subscribe = (id, courtId = 'zelenka', enabled = true) => api(id, '/api/court-subscriptions', 'POST', { courtId, enabled });
 const recruit = (id, gameId, enabled = true) => api(id, `/api/games/${gameId}/recruit`, 'POST', { enabled });
 async function createGame(id = 1, capacity = 4, minutes = 60) {
-  const result = await api(id, '/api/games', 'POST', { courtId: 'gorky', time: Date.now() + minutes * 60_000, capacity, format: '3×3' });
+  const result = await api(id, '/api/games', 'POST', { courtId: 'zelenka', time: Date.now() + minutes * 60_000, capacity, format: '3×3' });
   assert.equal(result.status, 201); return result.game;
 }
 const read = file => fs.readFile(path.join(dir, file), 'utf8').then(JSON.parse);
@@ -33,6 +33,7 @@ before(async () => {
   process.env.TELEGRAM_BOT_TOKEN = token;
   process.env.COURT_DATA_DIR = dir;
   app = require('../server');
+  await app.migrateLegacyCourtReferences();
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
   base = `http://127.0.0.1:${app.server.address().port}`;
   global.fetch = async (url, options) => {
@@ -56,21 +57,42 @@ test('activity requires Telegram authentication; invalid check-ins are rejected'
   assert.equal((await nativeFetch(base + '/api/activity')).status, 401);
   assert.equal((await nativeFetch(base + '/api/activity', { headers: { 'X-Telegram-Init-Data': auth(1, 1) } })).status, 401);
   assert.equal((await api(1, '/api/checkin', 'POST', { courtId: 'unknown', format: '3×3' })).status, 400);
-  assert.equal((await api(1, '/api/checkin', 'POST', { courtId: 'gorky', format: 'bad' })).status, 400);
+  assert.equal((await api(1, '/api/checkin', 'POST', { courtId: 'gorky', format: '3×3' })).status, 400);
+  assert.equal((await api(1, '/api/checkin', 'POST', { courtId: 'zelenka', format: 'bad' })).status, 400);
   assert.equal((await api(1, '/api/checkin', 'POST', null)).status, 400);
 });
 
+test('legacy court records migrate to Zelenka and its photo is served locally', async () => {
+  const now = Date.now();
+  await write('games.json', [{ id: 'legacy-game', courtId: 'gorky', time: now + 60_000, format: '3×3', capacity: 4, createdBy: '1', players: ['1'] }]);
+  await write('checkins.json', { '1': { courtId: 'gorky', format: '3×3', name: 'Игрок 1', updatedAt: now, expiresAt: now + 60_000 } });
+  await write('court-subscriptions.json', { '1': ['gorky', 'zelenka', 'kristall'] });
+  await app.migrateLegacyCourtReferences();
+
+  assert.equal((await read('games.json'))[0].courtId, 'zelenka');
+  assert.equal((await read('checkins.json'))['1'].courtId, 'zelenka');
+  assert.deepEqual((await read('court-subscriptions.json'))['1'], ['zelenka', 'kristall']);
+  assert.equal((await api(1, '/api/games')).games[0].courtId, 'zelenka');
+  assert.equal((await api(1, '/api/activity')).mine.courtId, 'zelenka');
+  assert.deepEqual((await api(1, '/api/court-subscriptions')).courtIds, ['zelenka', 'kristall']);
+
+  const photo = await nativeFetch(base + '/assets/courts/zelenka.jpg');
+  assert.equal(photo.status, 200);
+  assert.match(photo.headers.get('content-type'), /image\/jpeg/);
+  assert.ok((await photo.arrayBuffer()).byteLength > 0);
+});
+
 test('one shared check-in per player; another device sees it; renewal, moving and leaving work', async () => {
-  let result = await api(1, '/api/checkin', 'POST', { courtId: 'gorky', format: '3×3', userId: '99' });
-  assert.equal(result.status, 200); assert.equal(result.mine.courtId, 'gorky');
+  let result = await api(1, '/api/checkin', 'POST', { courtId: 'zelenka', format: '3×3', userId: '99' });
+  assert.equal(result.status, 200); assert.equal(result.mine.courtId, 'zelenka');
   assert.equal(result.mine.expiresAt - result.mine.updatedAt, 7200000);
   let other = await api(2, '/api/activity');
-  assert.equal(other.mine, null); assert.equal(other.courts.find(c => c.courtId === 'gorky').players[0].userId, '1');
-  await api(1, '/api/checkin', 'POST', { courtId: 'gorky', format: '5×5' });
-  other = await api(2, '/api/activity'); assert.equal(other.courts.find(c => c.courtId === 'gorky').players.length, 1);
-  assert.equal(other.courts.find(c => c.courtId === 'gorky').players[0].format, '5×5');
+  assert.equal(other.mine, null); assert.equal(other.courts.find(c => c.courtId === 'zelenka').players[0].userId, '1');
+  await api(1, '/api/checkin', 'POST', { courtId: 'zelenka', format: '5×5' });
+  other = await api(2, '/api/activity'); assert.equal(other.courts.find(c => c.courtId === 'zelenka').players.length, 1);
+  assert.equal(other.courts.find(c => c.courtId === 'zelenka').players[0].format, '5×5');
   await api(1, '/api/checkin', 'POST', { courtId: 'kristall', format: 'Просто бросаю' });
-  other = await api(2, '/api/activity'); assert.equal(other.courts.find(c => c.courtId === 'gorky').players.length, 0);
+  other = await api(2, '/api/activity'); assert.equal(other.courts.find(c => c.courtId === 'zelenka').players.length, 0);
   assert.equal(other.courts.find(c => c.courtId === 'kristall').players.length, 1);
   await api(2, '/api/checkin', 'DELETE', { userId: '1' });
   assert.ok((await api(1, '/api/activity')).mine);
@@ -78,19 +100,19 @@ test('one shared check-in per player; another device sees it; renewal, moving an
 });
 
 test('expired presence disappears and parallel check-ins do not overwrite each other', async () => {
-  await Promise.all(Array.from({ length: 10 }, (_, n) => api(n + 1, '/api/checkin', 'POST', { courtId: 'gorky', format: '3×3' })));
-  assert.equal((await api(1, '/api/activity')).courts.find(c => c.courtId === 'gorky').players.length, 10);
+  await Promise.all(Array.from({ length: 10 }, (_, n) => api(n + 1, '/api/checkin', 'POST', { courtId: 'zelenka', format: '3×3' })));
+  assert.equal((await api(1, '/api/activity')).courts.find(c => c.courtId === 'zelenka').players.length, 10);
   const rows = await read('checkins.json'); rows['1'].expiresAt = Date.now() - 1; await write('checkins.json', rows);
-  const result = await api(1, '/api/activity'); assert.equal(result.mine, null); assert.equal(result.courts.find(c => c.courtId === 'gorky').players.length, 9);
+  const result = await api(1, '/api/activity'); assert.equal(result.mine, null); assert.equal(result.courts.find(c => c.courtId === 'zelenka').players.length, 9);
 });
 
 test('subscriptions are explicit, independent and retained under concurrent updates', async () => {
   assert.deepEqual((await api(1, '/api/court-subscriptions')).courtIds, []);
-  await Promise.all([subscribe(1, 'gorky'), subscribe(1, 'kristall'), subscribe(2, 'gorky')]);
-  assert.deepEqual(new Set((await api(1, '/api/court-subscriptions')).courtIds), new Set(['gorky', 'kristall']));
-  await subscribe(1, 'gorky', false);
+  await Promise.all([subscribe(1, 'zelenka'), subscribe(1, 'kristall'), subscribe(2, 'zelenka')]);
+  assert.deepEqual(new Set((await api(1, '/api/court-subscriptions')).courtIds), new Set(['zelenka', 'kristall']));
+  await subscribe(1, 'zelenka', false);
   assert.deepEqual((await api(1, '/api/court-subscriptions')).courtIds, ['kristall']);
-  assert.deepEqual((await api(2, '/api/court-subscriptions')).courtIds, ['gorky']);
+  assert.deepEqual((await api(2, '/api/court-subscriptions')).courtIds, ['zelenka']);
   assert.equal((await subscribe(1, 'unknown')).status, 400);
 });
 
@@ -110,7 +132,7 @@ test('only the organizer recruits; alerts respect court subscriptions, membershi
 });
 
 test('unsubscribe or stop before delivery cancels queued alerts', async () => {
-  let game = await createGame(); await subscribe(2); await recruit(1, game.id); await subscribe(2, 'gorky', false);
+  let game = await createGame(); await subscribe(2); await recruit(1, game.id); await subscribe(2, 'zelenka', false);
   await app.scanRecruitmentAlerts(); assert.equal(deliveries.length, 0);
   game = await createGame(); await subscribe(2); await recruit(1, game.id); await recruit(1, game.id, false);
   await app.scanRecruitmentAlerts(); assert.equal(deliveries.length, 0);

@@ -346,7 +346,7 @@ html[data-theme=light] .detail-actions button:not(.secondary){color:#fff}
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <script>
     const courts=[
-      {id:'gorky',name:'Баскетбольная площадка на ул. Горького',short:'Ул. Горького',address:'ул. Горького · Яндекс Карты',query:'улица Горького, Южно-Сахалинск',lat:46.9620,lng:142.7380,verified:true,count:0,avatars:[],status:'ПЛОЩАДКА',format:'Доступ уточнить на месте',online:false,surface:'Уличная площадка',saved:false},
+      {id:'zelenka',photo:'assets/courts/zelenka.jpg',name:'Баскетбольная площадка «Зелёнка»',short:'Зелёнка',address:'Южно-Сахалинск · 46.941696, 142.750085',query:'Универсальная спортивная площадка, Южно-Сахалинск',lat:46.941696,lng:142.750085,verified:true,count:0,avatars:[],status:'ПЛОЩАДКА',format:'Доступ уточнить на месте',online:false,surface:'Уличная площадка',saved:false},
       {id:'kristall',photo:'assets/courts/kristall.jpg',name:'Дворец спорта «Кристалл»',short:'Кристалл',address:'ул. Алексея Горького, 29 · у дворца спорта',query:'улица Алексея Горького, 29, Южно-Сахалинск',lat:46.935882,lng:142.759456,verified:true,count:0,avatars:[],status:'ПЛОЩАДКА У ДС',format:'Баскетбольные матчи и мероприятия',online:false,surface:'Площадка у дворца спорта; текущий доступ уточняйте на месте',saved:false},
       {id:'school8',name:'Баскетбольная площадка СОШ №8',short:'СОШ №8',address:'ул. Пограничная, 18 · территория школы',query:'Пограничная улица, 18, Южно-Сахалинск',lat:46.947921,lng:142.745891,verified:true,count:0,avatars:[],status:'ДОСТУП УТОЧНИТЬ',format:'Муниципальный перечень · 2023',online:false,surface:'Доступность для внешних посетителей не подтверждена',saved:false},
       {id:'school3',name:'Баскетбольная площадка СОШ №3',short:'СОШ №3',address:'ул. Пограничная, 48 · территория школы',query:'Пограничная улица, 48, Южно-Сахалинск',lat:46.9457,lng:142.7394,verified:true,count:0,avatars:[],status:'ДОСТУП УТОЧНИТЬ',format:'Муниципальный перечень · 2023',online:false,surface:'Доступность для внешних посетителей не подтверждена',saved:false},
@@ -355,8 +355,17 @@ html[data-theme=light] .detail-actions button:not(.secondary){color:#fff}
       {id:'school23',name:'Баскетбольная площадка СОШ №23',short:'СОШ №23',address:'ул. Тихоокеанская, 18 · территория школы',query:'Тихоокеанская улица, 18, Южно-Сахалинск',lat:46.9700,lng:142.7500,verified:true,count:0,avatars:[],status:'ДОСТУП УТОЧНИТЬ',format:'Муниципальный перечень · 2023',online:false,surface:'Доступность для внешних посетителей не подтверждена',saved:false},
       {id:'amurskaya',name:'Площадка Амурская × Поповича',short:'Амурская × Поповича',address:'Перекрёсток Амурской и Поповича · Courts of the World',query:'Амурская улица и улица Поповича, Южно-Сахалинск',lat:46.9517,lng:142.7318,verified:true,count:0,avatars:[],status:'ПЛОЩАДКА',format:'Открытая площадка из каталога Courts of the World',online:false,surface:'Уличная площадка',saved:false}
     ];
+    function migrateLegacyCourtReferences(){
+      const checkedIn=JSON.parse(localStorage.getItem('court-checkin')||'null');
+      if(checkedIn?.courtId==='gorky'){checkedIn.courtId='zelenka';localStorage.setItem('court-checkin',JSON.stringify(checkedIn))}
+      const games=JSON.parse(localStorage.getItem('court-games')||'[]');
+      if(Array.isArray(games)&&games.some(game=>game.courtId==='gorky')){games.forEach(game=>{if(game.courtId==='gorky')game.courtId='zelenka'});localStorage.setItem('court-games',JSON.stringify(games))}
+      const favorites=JSON.parse(localStorage.getItem('court-favorites')||'[]');
+      if(Array.isArray(favorites)&&favorites.includes('gorky')){localStorage.setItem('court-favorites',JSON.stringify([...new Set(favorites.map(id=>id==='gorky'?'zelenka':id))]))}
+    }
+    migrateLegacyCourtReferences();
     const telegramApp=window.Telegram?.WebApp||null;const telegramInitData=telegramApp?.initData||'';if(telegramApp){telegramApp.ready();telegramApp.expand()}
-    let activeFilter='all', checkedIn=telegramInitData?null:JSON.parse(localStorage.getItem('court-checkin')||'null'), selectedFormat='Просто бросаю', selectedCourtId='gorky', currentTab='map', selectedGameFormat='3×3';
+    let activeFilter='all', checkedIn=telegramInitData?null:JSON.parse(localStorage.getItem('court-checkin')||'null'), selectedFormat='Просто бросаю', selectedCourtId='zelenka', currentTab='map', selectedGameFormat='3×3';
     document.getElementById('courtSelect').innerHTML=courts.map(c=>`<option value="${c.id}">${c.name}</option>`).join('');
     document.getElementById('gameCourt').innerHTML=courts.map(c=>`<option value="${c.id}">${c.name}</option>`).join('');
     let playerId=String(telegramApp?.initDataUnsafe?.user?.id||localStorage.getItem('court-player-id')||('player-'+Math.random().toString(36).slice(2)));if(!telegramApp?.initDataUnsafe?.user?.id)localStorage.setItem('court-player-id',playerId);
