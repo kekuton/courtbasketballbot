@@ -4,6 +4,8 @@ const path = require('node:path');
 const PRICE = 100;
 const PERIOD = 30 * 24 * 60 * 60 * 1000;
 const THEMES = new Set(['ember', 'electric', 'court']);
+// Match the creator only against a server-verified Telegram ID, never a username.
+const CREATOR_ID_HASH = '2912826e285c3a924145bed9fe0a22e47cebe8fd7c56e30b809e8dd5d6f5d556';
 const emptyLedger = () => ({ orders: {}, charges: {}, themes: {} });
 const fail = (status, message) => Object.assign(new Error(message), { status });
 
@@ -18,6 +20,12 @@ module.exports = function createCourtPlus({ dataDir, botToken, readJsonFile, upd
   const webhookSecret = botToken ? crypto.createHmac('sha256', botToken).update('court-plus-webhook-v1').digest('hex') : '';
   const adminSecret = botToken ? crypto.createHmac('sha256', botToken).update('court-plus-admin-v1').digest('hex') : '';
   let paymentsReady = false;
+
+  function isCreator(userId) {
+    const configuredId = process.env.COURT_CREATOR_ID;
+    if (configuredId) return /^\d{1,16}$/.test(configuredId) && userId === configuredId;
+    return Boolean(CREATOR_ID_HASH && crypto.createHash('sha256').update(String(userId)).digest('hex') === CREATOR_ID_HASH);
+  }
 
   async function telegram(method, body) {
     // Never log a fetch exception: its URL can contain the bot token.
@@ -37,8 +45,8 @@ module.exports = function createCourtPlus({ dataDir, botToken, readJsonFile, upd
     Object.values(ledger.charges).filter(c => c.userId === userId && !c.refunded && c.paidAt)
       .sort((a, b) => a.paidAt - b.paidAt || a.orderId.localeCompare(b.orderId))
       .forEach(c => { expiresAt = Math.max(expiresAt, c.paidAt) + PERIOD; });
-    const active = expiresAt > Date.now();
-    return { active, expiresAt, theme: active && THEMES.has(ledger.themes[userId]) ? ledger.themes[userId] : 'ember' };
+    const creator = isCreator(userId), active = creator || expiresAt > Date.now();
+    return { active, creator, expiresAt: creator ? null : expiresAt, theme: active && THEMES.has(ledger.themes[userId]) ? ledger.themes[userId] : 'ember' };
   }
 
   async function publicStatus(userId) {
@@ -91,6 +99,7 @@ module.exports = function createCourtPlus({ dataDir, botToken, readJsonFile, upd
       sendJson(res, 200, await snapshot(user.id)); return true;
     }
     if (url.pathname === '/api/plus/invoice' && req.method === 'POST') {
+      if (isCreator(user.id)) throw fail(409, 'У тебя уже есть бессрочный Plus создателя. Оплата не нужна.');
       if (!paymentsReady) throw fail(503, 'Продажи Plus ещё не открыты. Загляни позже.');
       const body = await readBody(req);
       if (body.acceptTerms !== true) throw fail(400, 'Подтверди условия покупки');
@@ -124,7 +133,7 @@ module.exports = function createCourtPlus({ dataDir, botToken, readJsonFile, upd
       const q = update.pre_checkout_query, id = orderId(q.invoice_payload);
       const ok = await updateStore(file, emptyLedger(), ledger => {
         const order = ledger.orders[id];
-        if (!paymentsReady || !order || order.userId !== String(q.from?.id) || q.currency !== 'XTR' || q.total_amount !== order.price || order.chargeId || Date.now() - order.createdAt > 20 * 60_000 || (order.checkoutId && order.checkoutId !== q.id)) return false;
+        if (!paymentsReady || !order || isCreator(order.userId) || order.userId !== String(q.from?.id) || q.currency !== 'XTR' || q.total_amount !== order.price || order.chargeId || Date.now() - order.createdAt > 20 * 60_000 || (order.checkoutId && order.checkoutId !== q.id)) return false;
         order.checkoutId = q.id;
         return true;
       });
