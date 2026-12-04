@@ -252,6 +252,25 @@ async function api(req, res, url) {
     return sendJson(res, 200, { messages: visibleMessages });
   }
 
+  if (req.method === 'GET' && url.pathname === '/api/chat/activity') {
+    const [messages, blocks] = await Promise.all([readJsonFile(CHAT_FILE, []), readJsonFile(BLOCKS_FILE, {})]);
+    const blockedUsers = new Set(blocks[user.id] || []);
+    const latestByRoom = new Map();
+    for (const message of messages) {
+      if (message.hidden || blockedUsers.has(message.userId)) continue;
+      const courtId = message.courtId || null;
+      if (courtId !== null && !COURT_IDS.has(courtId)) continue;
+      const roomId = courtId || 'global', previous = latestByRoom.get(roomId);
+      if (!previous || message.createdAt >= previous.createdAt) {
+        latestByRoom.set(roomId, { id: message.id, text: message.text, createdAt: message.createdAt });
+      }
+    }
+    return sendJson(res, 200, { rooms: [
+      { roomId: 'global', courtId: null, message: latestByRoom.get('global') || null },
+      ...[...COURT_IDS].map(courtId => ({ roomId: courtId, courtId, message: latestByRoom.get(courtId) || null }))
+    ] });
+  }
+
   if (req.method === 'POST' && url.pathname === '/api/chat') {
     const body = await readBody(req);
     const courtId = body.courtId;

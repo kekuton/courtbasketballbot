@@ -104,6 +104,34 @@ test('court chats are isolated, validate court IDs and preserve the legacy globa
   assert.deepEqual((await read('chat-reports.json')).map(report => report.messageId), ['zelenka-old']);
 });
 
+test('chat activity returns each room latest visible message without hidden or blocked content', async () => {
+  await write('chat-messages.json', [
+    { id: 'global-old', userId: '700', text: 'Старое общее', createdAt: 1 },
+    { id: 'global-hidden', userId: '701', text: 'Скрытое общее', createdAt: 8, hidden: true },
+    { id: 'global-latest', userId: '702', text: 'Новое общее', createdAt: 5 },
+    { id: 'global-blocked', userId: '800', text: 'Заблокированное общее', createdAt: 9 },
+    { id: 'zelenka-latest', courtId: 'zelenka', userId: '703', text: 'Новое на Зелёнке', createdAt: 7 },
+    { id: 'kristall-latest', courtId: 'kristall', userId: '704', text: 'Новое на Кристалле', createdAt: 6 },
+    { id: 'school8-hidden', courtId: 'school8', userId: '705', text: 'Скрытое на площадке', createdAt: 10, hidden: true },
+    { id: 'invalid-room', courtId: 'unknown', userId: '706', text: 'Неизвестная комната', createdAt: 11 }
+  ]);
+  await write('chat-blocks.json', { '1': ['800'] });
+
+  assert.equal((await nativeFetch(base + '/api/chat/activity')).status, 401);
+  const { rooms } = await api(1, '/api/chat/activity');
+  assert.deepEqual(rooms.map(room => [room.roomId, room.message?.id || null]), [
+    ['global', 'global-latest'],
+    ['zelenka', 'zelenka-latest'],
+    ['kristall', 'kristall-latest'],
+    ['school8', null],
+    ['school3', null]
+  ]);
+  assert.equal(rooms[0].message.text, 'Новое общее');
+  assert.ok(rooms.every(room => !JSON.stringify(room).includes('Заблокированное')));
+  assert.ok(rooms.every(room => !JSON.stringify(room).includes('Скрытое')));
+  assert.ok(rooms.every(room => !JSON.stringify(room).includes('Неизвестная комната')));
+});
+
 test('chat messages expose validated Telegram profile photos in global and court rooms', async () => {
   await write('chat-messages.json', [
     { id: 'old-photo', userId: '713', name: 'Старый игрок', text: 'Привет', createdAt: 1 },

@@ -106,7 +106,7 @@ test('game court picker selects a court card instead of a dropdown', () => {
 
 test('court details open the matching court chat without changing the global chat entry', () => {
   assert.match(html, /id="courtChatButton"[^>]*>Чат площадки/);
-  assert.match(html, /id="chatGlobalLink"[^>]*>Общий чат игроков/);
+  assert.match(html, /id="chatGlobalLink"[^>]*><span>Общий чат игроков<\/span>/);
   const removed = [];
   const opened = [];
   const ctx = vm.createContext({
@@ -145,6 +145,7 @@ test('court chat loads and sends through the scoped chat endpoint', async () => 
     activeChatCourtId: 'zelenka',
     chatRoomVersion: 1,
     playerId: '1',
+    markChatRead() {},
     document: {
       hidden: false,
       getElementById: id => nodes.get(id),
@@ -176,6 +177,78 @@ test('court chat loads and sends through the scoped chat endpoint', async () => 
   assert.equal(calls[1].route, '/api/chat');
   assert.equal(calls[1].method, 'POST');
   assert.deepEqual(JSON.parse(JSON.stringify(calls[1].body)), { text: 'Зелёнка', courtId: 'zelenka' });
+});
+
+test('chat unread markers persist independently for each room and user', () => {
+  const saved = new Map();
+  const ctx = vm.createContext({
+    playerId: '42',
+    chatActivity: { global: { id: 'global-1' }, zelenka: { id: 'court-1' } },
+    chatRead: {}, chatReadUserId: '',
+    localStorage: {
+      getItem: key => saved.get(key) || null,
+      setItem: (key, value) => saved.set(key, value)
+    },
+    document: { getElementById: () => null },
+    updateChatRoomNav() {}
+  });
+  for (const name of ['loadChatReadState', 'ensureChatReadState', 'isChatUnread', 'markChatRead']) {
+    vm.runInContext(functionSource(name), ctx);
+  }
+  vm.runInContext('loadChatReadState()', ctx);
+  assert.equal(vm.runInContext('isChatUnread(null)', ctx), true);
+  assert.equal(vm.runInContext("isChatUnread('zelenka')", ctx), true);
+
+  vm.runInContext("markChatRead(null, 'global-1')", ctx);
+  assert.equal(vm.runInContext('isChatUnread(null)', ctx), false);
+  assert.equal(vm.runInContext("isChatUnread('zelenka')", ctx), true);
+  assert.deepEqual(JSON.parse(saved.get('court-chat-read-42')), { global: 'global-1' });
+
+  vm.runInContext("chatActivity.global.id='global-2'", ctx);
+  assert.equal(vm.runInContext('isChatUnread(null)', ctx), true);
+});
+
+test('court cards show escaped latest chat activity and an unread marker', () => {
+  const ctx = vm.createContext({
+    telegramInitData: 'signed-test-user',
+    presenceReady: true, presenceError: false, courtGamesReady: true, sharedGamesError: false,
+    chatActivity: { zelenka: { id: 'message-1', text: '<img src=x>', createdAt: Date.now() } },
+    isChatUnread: () => true,
+    nextCourtGame: () => null, courtVisual: () => '<div></div>', chatActivityTime: () => '14:10',
+    escapeChat: value => String(value).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]),
+    uiIcon: () => '<svg></svg>'
+  });
+  vm.runInContext(functionSource('courtCard'), ctx);
+  const markup = vm.runInContext("courtCard({id:'zelenka',short:'Зелёнка',address:'Адрес',count:0,livePlayers:[]},0)", ctx);
+  assert.match(markup, /class="court-chat-activity"/);
+  assert.match(markup, /&lt;img src=x&gt;/);
+  assert.doesNotMatch(markup, /<img src=x>/);
+  assert.match(markup, /chat-unread-dot/);
+});
+
+test('chat room navigation marks unread rooms and opens the selected court', () => {
+  const buttons = [{ dataset: { chatRoom: 'zelenka' } }, { dataset: { chatRoom: 'kristall' } }];
+  const holder = { innerHTML: '', querySelectorAll: () => buttons };
+  const globalButton = { attributes: {}, setAttribute(name, value) { this.attributes[name] = value; } };
+  const globalDot = { hidden: true };
+  const opened = [];
+  const ctx = vm.createContext({
+    courts: [{ id: 'zelenka', short: 'Зелёнка' }, { id: 'kristall', short: 'Кристалл' }],
+    activeChatCourtId: 'zelenka',
+    isChatUnread: roomId => roomId === 'kristall' || roomId === null,
+    escapeChat: value => String(value),
+    openChat: roomId => opened.push(roomId),
+    document: { getElementById: id => ({ chatGlobalLink: globalButton, chatGlobalUnread: globalDot, chatRoomLinks: holder })[id] }
+  });
+  vm.runInContext(functionSource('updateChatRoomNav'), ctx);
+  vm.runInContext('updateChatRoomNav()', ctx);
+
+  assert.equal(globalDot.hidden, false);
+  assert.equal(globalButton.attributes['aria-label'], 'Общий чат игроков · есть непрочитанные сообщения');
+  assert.match(holder.innerHTML, /data-chat-room="zelenka" aria-pressed="true"/);
+  assert.match(holder.innerHTML, /data-chat-room="kristall" aria-pressed="false".*chat-unread-dot/);
+  buttons[1].onclick();
+  assert.deepEqual(opened, ['kristall']);
 });
 
 test('shared presence expires using server time and does not restore a browser check-in', () => {
