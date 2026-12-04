@@ -80,6 +80,10 @@ test('legacy court records migrate to Zelenka and its photo is served locally', 
   assert.equal(photo.status, 200);
   assert.match(photo.headers.get('content-type'), /image\/jpeg/);
   assert.ok((await photo.arrayBuffer()).byteLength > 0);
+  const schoolPhoto = await nativeFetch(base + '/assets/courts/school3.jpg');
+  assert.equal(schoolPhoto.status, 200);
+  assert.match(schoolPhoto.headers.get('content-type'), /image\/jpeg/);
+  assert.ok((await schoolPhoto.arrayBuffer()).byteLength > 0);
 });
 
 test('one shared check-in per player; another device sees it; renewal, moving and leaving work', async () => {

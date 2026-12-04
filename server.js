@@ -538,7 +538,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') return sendJson(res, 405, { error: 'Method not allowed' });
     let pathname = decodeURIComponent(url.pathname === '/' ? '/index.html' : url.pathname);
     // The app is self-contained. Never expose source, payment data or environment files.
-    if (pathname !== '/index.html' && !['/assets/courts/kristall.jpg', '/assets/courts/zelenka.jpg'].includes(pathname)) return sendJson(res, 404, { error: 'Not found' });
+    if (pathname !== '/index.html' && !['/assets/courts/kristall.jpg', '/assets/courts/zelenka.jpg', '/assets/courts/school3.jpg'].includes(pathname)) return sendJson(res, 404, { error: 'Not found' });
     const file = path.resolve(ROOT, `.${pathname}`);
     if (!file.startsWith(`${ROOT}${path.sep}`) || file.startsWith(`${DATA_DIR}${path.sep}`)) return sendJson(res, 403, { error: 'Forbidden' });
     const content = await fs.readFile(file);
