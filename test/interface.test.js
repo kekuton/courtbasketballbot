@@ -24,6 +24,33 @@ function sandbox(telegramInitData = 'signed-test-user') {
 
 test('complete application script compiles', () => { new vm.Script(script); });
 
+test('profile save sends visibility independently from Telegram contact permission', async () => {
+  const values = {
+    profileNickname: { value: 'Игрок' }, profilePosition: { value: 'Любая позиция' }, profileLevel: { value: 'Любитель' },
+    profileHomeCourt: { value: '' }, profileBio: { value: 'Описание' }, profileAvailability: { value: 'Вечером' },
+    profileCover: { value: 'lines' }, profileAllowContact: { checked: true }, profileVisibility: { checked: false },
+    profileSave: { disabled: false, textContent: '', isConnected: true }
+  };
+  const nodes = new Map(Object.entries(values));
+  let savedBody = null;
+  const ctx = vm.createContext({
+    telegramInitData: 'signed-test-user', profilePrefs: {}, profileSaving: false, profileCoverUploading: false,
+    pendingProfileCover: null,
+    document: {
+      getElementById(id) { return nodes.get(id) || { value: '', checked: false }; },
+      querySelectorAll: () => []
+    },
+    gamesApi: async (route, method, body) => { savedBody = body; return { profile: body }; },
+    localStorage: { setItem() {}, removeItem() {} },
+    renderProfile() {}, toast() {}, console
+  });
+  vm.runInContext(functionSource('saveSocialProfile'), ctx);
+
+  await ctx.saveSocialProfile();
+  assert.equal(savedBody.profileVisibility, 'closed');
+  assert.equal(savedBody.allowContact, true);
+});
+
 test('profile cover presets and custom image paths are restricted to generated values', () => {
   const ctx = vm.createContext({ telegramInitData: 'signed-test-user', playerId: '42', PROFILE_COVER_LOCAL_KEY: 'court-profile-cover', console, localStorage: { getItem: () => null } });
   for (const name of ['socialCover', 'localProfileCover', 'applySocialCover']) vm.runInContext(functionSource(name), ctx);

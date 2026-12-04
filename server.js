@@ -382,7 +382,9 @@ async function api(req, res, url) {
 
   if (req.method === 'GET' && url.pathname === '/api/profile') {
     const profiles = await readJsonFile(PROFILES_FILE, {});
-    return sendJson(res, 200, { profile: profiles[user.id] || null, photoUrl: user.photoUrl });
+    const saved = profiles[user.id];
+    const profile = saved ? { ...saved, profileVisibility: saved.profileVisibility === 'closed' ? 'closed' : 'open' } : null;
+    return sendJson(res, 200, { profile, photoUrl: user.photoUrl });
   }
 
   if (req.method === 'POST' && url.pathname === '/api/profile/cover') {
@@ -412,6 +414,7 @@ async function api(req, res, url) {
       if (!['lines', 'night', 'sunset', 'hardwood', 'arena', 'dawn', 'custom'].includes(cover)) throw Object.assign(new Error('Выбери обложку'), { status: 400 });
       if (body.interests !== undefined && (!Array.isArray(body.interests) || body.interests.some(value => !interests.includes(value)))) throw Object.assign(new Error('Выбери интересы из списка'), { status: 400 });
       if (body.allowContact !== undefined && typeof body.allowContact !== 'boolean') throw Object.assign(new Error('Проверь настройку сообщений'), { status: 400 });
+      if (body.profileVisibility !== undefined && !['open', 'closed'].includes(body.profileVisibility)) throw Object.assign(new Error('Проверь видимость профиля'), { status: 400 });
       const coverImageId = body.coverImageId ?? previous.coverImageId ?? '';
       if (cover === 'custom') {
         if (typeof coverImageId !== 'string' || !/^[a-f0-9]{32}$/.test(coverImageId)) throw Object.assign(new Error('Загрузи изображение обложки'), { status: 400 });
@@ -423,6 +426,7 @@ async function api(req, res, url) {
         availability: String(body.availability ?? previous.availability ?? '').trim().slice(0, 80),
         interests: body.interests ? [...new Set(body.interests)].slice(0, 5) : previous.interests || [],
         cover, ...(cover === 'custom' ? { coverImageId } : {}), allowContact: body.allowContact ?? previous.allowContact ?? false,
+        profileVisibility: body.profileVisibility ?? (previous.profileVisibility === 'closed' ? 'closed' : 'open'),
         username: user.username, photoUrl: user.photoUrl
       };
       return profiles[user.id];
@@ -434,14 +438,28 @@ async function api(req, res, url) {
   const publicProfileMatch = url.pathname.match(/^\/api\/profiles\/(\d{1,16})$/);
   if (req.method === 'GET' && publicProfileMatch) {
     const profiles = await readJsonFile(PROFILES_FILE, {});
-    const id = publicProfileMatch[1], saved = profiles[id], publicProfile = saved ? { ...saved, username: saved.allowContact ? saved.username : '' } : null;
+    const id = publicProfileMatch[1], saved = profiles[id], isOpen = saved?.profileVisibility !== 'closed';
+    const username = saved?.allowContact && /^[a-zA-Z0-9_]{5,32}$/.test(saved.username || '') ? saved.username : '';
+    const publicProfile = saved ? isOpen
+      ? { ...saved, username }
+      : {
+          nickname: typeof saved.nickname === 'string' ? saved.nickname : '',
+          photoUrl: cleanTelegramPhotoUrl(saved.photoUrl) || '',
+          username,
+          allowContact: Boolean(saved.allowContact)
+        }
+      : null;
     const blocks = await readJsonFile(BLOCKS_FILE, {});
     if (publicProfile && ((blocks[user.id] || []).includes(id) || (blocks[id] || []).includes(user.id))) {
       publicProfile.username = '';
       publicProfile.allowContact = false;
     }
     const teams = await readJsonFile(TEAMS_FILE, []);
-    return sendJson(res, 200, { userId: id, profile: publicProfile, teams: teams.filter(t => t.members.includes(id)).map(t => ({ name: t.name, members: t.members.length })), plus: await courtPlus.publicStatus(id) });
+    return sendJson(res, 200, {
+      userId: id, profile: publicProfile,
+      teams: isOpen ? teams.filter(t => t.members.includes(id)).map(t => ({ name: t.name, members: t.members.length })) : [],
+      plus: isOpen ? await courtPlus.publicStatus(id) : null
+    });
   }
 
   if (req.method === 'GET' && url.pathname === '/api/blocks') {
@@ -680,12 +698,16 @@ const server = http.createServer(async (req, res) => {
     // The app is self-contained. Never expose source, payment data or environment files.
     const profileCoverMatch = pathname.match(/^\/profile-covers\/(\d{1,16})-([a-f0-9]{32})\.jpg$/);
     if (pathname !== '/index.html' && !['/assets/courts/kristall.jpg', '/assets/courts/zelenka.jpg', '/assets/courts/school3.jpg', '/assets/courts/school8.jpg'].includes(pathname) && !profileCoverMatch) return sendJson(res, 404, { error: 'Not found' });
+    if (profileCoverMatch) {
+      const profiles = await readJsonFile(PROFILES_FILE, {});
+      if (profiles[profileCoverMatch[1]]?.profileVisibility === 'closed') return sendJson(res, 404, { error: 'Not found' });
+    }
     const file = profileCoverMatch
       ? profileCoverPath(profileCoverMatch[1], profileCoverMatch[2])
       : path.resolve(ROOT, `.${pathname}`);
     if (!profileCoverMatch && (!file.startsWith(`${ROOT}${path.sep}`) || file.startsWith(`${DATA_DIR}${path.sep}`))) return sendJson(res, 403, { error: 'Forbidden' });
     const content = await fs.readFile(file);
-    const cacheControl = pathname === '/index.html' ? 'no-cache' : profileCoverMatch ? 'public, max-age=31536000, immutable' : 'public, max-age=86400';
+    const cacheControl = pathname === '/index.html' ? 'no-cache' : profileCoverMatch ? 'no-store' : 'public, max-age=86400';
     res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': cacheControl, 'X-Content-Type-Options': 'nosniff' });
     if (req.method === 'HEAD') return res.end();
     res.end(content);

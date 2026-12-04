@@ -9,7 +9,7 @@ let app, base, dir, deliveries, failDelivery, duringDelivery;
 const nativeFetch = global.fetch;
 const token = 'court-local-test-token-not-a-real-bot';
 function auth(id, date = Math.floor(Date.now() / 1000), photoUrl = '') {
-  const user = { id, first_name: 'Игрок ' + id };
+  const user = { id, first_name: 'Игрок ' + id, username: 'player_' + id };
   if (photoUrl) user.photo_url = photoUrl;
   const params = new URLSearchParams({ auth_date: String(date), user: JSON.stringify(user) });
   const checked = [...params.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k}=${v}`).join('\n');
@@ -99,6 +99,54 @@ test('profile returns only the Telegram photo URL verified from initData', async
   assert.equal(unapprovedUrl.photoUrl, '');
 });
 
+test('closed profiles keep owner access and optional contact but redact public profile details', async () => {
+  const photoUrl = 'https://t.me/i/userpic/801.jpg';
+  await write('profiles.json', {
+    '801': {
+      nickname: 'Игрок 801', position: 'Разыгрывающий', level: 'Опытный', homeCourt: 'zelenka',
+      bio: 'Личное описание', availability: 'Вечером', interests: ['3×3'], cover: 'night',
+      allowContact: true, username: 'player_801', photoUrl
+    }
+  });
+  await write('teams.json', [{ id: 'private-team', name: 'Закрытая команда', members: ['801'] }]);
+
+  const ownerBefore = await api(801, '/api/profile');
+  assert.equal(ownerBefore.profile.profileVisibility, 'open');
+  assert.equal(ownerBefore.profile.bio, 'Личное описание');
+  const openProfile = await api(802, '/api/profiles/801');
+  assert.equal(openProfile.profile.bio, 'Личное описание');
+  assert.equal(openProfile.teams[0].name, 'Закрытая команда');
+
+  const updated = await api(801, '/api/profile', 'POST', {
+    nickname: 'Игрок 801', position: 'Разыгрывающий', level: 'Опытный', homeCourt: 'zelenka',
+    bio: 'Личное описание', availability: 'Вечером', interests: ['3×3'], cover: 'night',
+    allowContact: true, profileVisibility: 'closed'
+  }, photoUrl);
+  assert.equal(updated.status, 200);
+  assert.equal(updated.profile.profileVisibility, 'closed');
+  assert.equal(updated.profile.allowContact, true);
+  assert.equal((await api(801, '/api/profile')).profile.bio, 'Личное описание');
+
+  const closedProfile = await api(802, '/api/profiles/801');
+  assert.deepEqual(Object.keys(closedProfile.profile).sort(), ['allowContact', 'nickname', 'photoUrl', 'username']);
+  assert.equal(closedProfile.profile.nickname, 'Игрок 801');
+  assert.equal(closedProfile.profile.photoUrl, photoUrl);
+  assert.equal(closedProfile.profile.username, 'player_801');
+  assert.equal(closedProfile.teams.length, 0);
+  assert.equal(closedProfile.plus, null);
+  assert.equal((await api(801, '/api/profile', 'POST', { profileVisibility: 'private' })).status, 400);
+
+  await write('chat-messages.json', [{ id: 'closed-profile-chat', userId: '801', name: 'Игрок 801', text: 'Привет', createdAt: 1 }]);
+  const chatIdentity = (await api(802, '/api/chat')).messages[0];
+  assert.equal(chatIdentity.name, 'Игрок 801');
+  assert.equal(chatIdentity.photoUrl, photoUrl);
+
+  await write('chat-blocks.json', { '802': ['801'] });
+  const blockedProfile = await api(802, '/api/profiles/801');
+  assert.equal(blockedProfile.profile.username, '');
+  assert.equal(blockedProfile.profile.allowContact, false);
+});
+
 test('profile cover uploads validate bounded JPEGs and remain available to public profile previews', async () => {
   const image = await fs.readFile(path.join(__dirname, '../assets/courts/school8.jpg'));
   assert.equal((await nativeFetch(base + '/api/profile/cover', { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: image })).status, 401);
@@ -122,8 +170,11 @@ test('profile cover uploads validate bounded JPEGs and remain available to publi
   const response = await nativeFetch(base + assetUrl);
   assert.equal(response.status, 200);
   assert.match(response.headers.get('content-type'), /image\/jpeg/);
-  assert.match(response.headers.get('cache-control'), /immutable/);
+  assert.match(response.headers.get('cache-control'), /no-store/);
   assert.deepEqual(Buffer.from(await response.arrayBuffer()), image);
+  assert.equal((await api(717, '/api/profile', 'POST', { nickname: 'Игрок', profileVisibility: 'closed' })).status, 200);
+  assert.equal((await api(718, '/api/profiles/717')).profile.coverImageId, undefined);
+  assert.equal((await nativeFetch(base + assetUrl)).status, 404);
   assert.equal((await api(717, '/api/profile', 'POST', { cover: 'arena' })).profile.coverImageId, undefined);
   assert.equal((await nativeFetch(base + assetUrl)).status, 404);
   assert.equal((await nativeFetch(base + '/profile-covers/717-../../profiles.json')).status, 404);

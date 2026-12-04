@@ -616,6 +616,12 @@ html[data-theme=light] .detail-actions button:not(.secondary){color:#fff}
       document.getElementById('profileAvailability').value=profilePrefs.availability||'';
       applySocialCover(panel.querySelector('.social-cover'),profilePrefs,playerId,pendingProfileCover?.dataUrl);
       document.getElementById('profileAllowContact').checked=Boolean(profilePrefs.allowContact);
+      const contactSetting=document.getElementById('profileAllowContact').closest('label');
+      const visibilitySetting=document.createElement('label');visibilitySetting.className='social-contact-setting';
+      const visibilityToggle=document.createElement('input');visibilityToggle.id='profileVisibility';visibilityToggle.type='checkbox';visibilityToggle.checked=profilePrefs.profileVisibility!=='closed';
+      const visibilityCopy=document.createElement('span');visibilityCopy.textContent='Открытый профиль';
+      const visibilityHint=document.createElement('small');visibilityHint.textContent='Если выключить, другим останутся видны только имя и фото. Разрешение на сообщения в Telegram настраивается отдельно.';
+      visibilityCopy.append(visibilityHint);visibilitySetting.append(visibilityToggle,visibilityCopy);contactSetting.after(visibilitySetting);
       panel.querySelectorAll('[data-interest]').forEach(input=>input.checked=(profilePrefs.interests||[]).includes(input.value));
       document.getElementById('profilePreview').onclick=()=>telegramInitData?showPlayerProfile(playerId,null,profilePrefs.nickname):toast('Публичный профиль доступен через Telegram');
       document.getElementById('profileCancel').onclick=()=>{pendingProfileCover=null;renderProfile()};
@@ -639,7 +645,7 @@ html[data-theme=light] .detail-actions button:not(.secondary){color:#fff}
     }
     async function saveSocialProfile(){
       if(profileSaving||profileCoverUploading)return;profileSaving=true;const button=document.getElementById('profileSave');button.disabled=true;button.textContent='Сохраняем…';
-      const next={nickname:document.getElementById('profileNickname').value.trim(),position:document.getElementById('profilePosition').value,level:document.getElementById('profileLevel').value,homeCourt:document.getElementById('profileHomeCourt').value,bio:document.getElementById('profileBio').value.trim(),availability:document.getElementById('profileAvailability').value.trim(),cover:document.getElementById('profileCover').value,allowContact:document.getElementById('profileAllowContact').checked,interests:[...document.querySelectorAll('[data-interest]:checked')].map(input=>input.value)};
+      const next={nickname:document.getElementById('profileNickname').value.trim(),position:document.getElementById('profilePosition').value,level:document.getElementById('profileLevel').value,homeCourt:document.getElementById('profileHomeCourt').value,bio:document.getElementById('profileBio').value.trim(),availability:document.getElementById('profileAvailability').value.trim(),cover:document.getElementById('profileCover').value,allowContact:document.getElementById('profileAllowContact').checked,profileVisibility:document.getElementById('profileVisibility').checked?'open':'closed',interests:[...document.querySelectorAll('[data-interest]:checked')].map(input=>input.value)};
       try{
         if(next.cover==='custom'){
           next.coverImageId=pendingProfileCover?.coverImageId||profilePrefs.coverImageId||'';
