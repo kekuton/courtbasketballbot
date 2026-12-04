@@ -24,6 +24,34 @@ function sandbox(telegramInitData = 'signed-test-user') {
 
 test('complete application script compiles', () => { new vm.Script(script); });
 
+test('first run skips profile onboarding and keeps Telegram identity and manual profile editing', () => {
+  assert.doesNotMatch(html, /welcomeModal|welcomeSave|welcomeLater|Соберём твой профиль/);
+  assert.doesNotMatch(script, /\bstartOnboarding\b|court-onboarding-complete/);
+  assert.match(script, /render\(\);requestAnimationFrame\(\(\)=>\{initMap\(\);openInvitedGame\(\)\}\)/);
+
+  const nodes = new Map();
+  for (const id of ['profilePanel', 'profileAvatar', 'profileName', 'profileHandle', 'profileNickname', 'profilePosition', 'profileLevel', 'profileHomeCourt', 'profileEdit', 'profileEditor', 'createTeamButton', 'teamName', 'teamDescription', 'profileCancel', 'profileSave', 'profileCheckin']) {
+    nodes.set(id, { value: '', textContent: '', classList: { toggle(name) { this.toggled = name; } }, replaceChildren(...children) { this.children = children; } });
+  }
+  const ctx = vm.createContext({
+    telegramInitData: 'signed-test-user',
+    telegramApp: { initDataUnsafe: { user: { first_name: 'Алексей', last_name: 'Игроков', username: 'alex', photo_url: 'https://t.me/i/userpic/alex.jpg' } } },
+    profilePrefs: {}, games: [], playerId: '42', checkedIn: null, activityStats: null, courts: [], socialInterests: [],
+    socialCover: () => 'lines', uiIcon: () => '', socialTags: () => '', plusTeaser: () => '', escapeChat: String, Date,
+    document: { getElementById: id => nodes.get(id), createElement: () => ({}) },
+    renderTeams() {}, decoratePlus() {}, setupSocialProfile() {}, saveSocialProfile() {}
+  });
+  vm.runInContext(functionSource('renderProfile'), ctx);
+  ctx.renderProfile();
+
+  assert.equal(nodes.get('profileName').textContent, 'Алексей Игроков');
+  assert.equal(nodes.get('profileAvatar').children[0].src, 'https://t.me/i/userpic/alex.jpg');
+  nodes.get('profileEdit').onclick();
+  assert.equal(nodes.get('profileEditor').classList.toggled, 'open');
+  assert.match(nodes.get('profilePanel').innerHTML, /id="profileNickname"/);
+  assert.match(nodes.get('profilePanel').innerHTML, /id="profileHomeCourt"/);
+});
+
 test('profile save sends visibility independently from Telegram contact permission', async () => {
   const values = {
     profileNickname: { value: 'Игрок' }, profilePosition: { value: 'Любая позиция' }, profileLevel: { value: 'Любитель' },
