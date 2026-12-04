@@ -511,7 +511,7 @@ async function scanGameReminders() {
   }
 }
 
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.jpg': 'image/jpeg', '.png': 'image/png', '.ico': 'image/x-icon' };
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   try {
@@ -522,11 +522,11 @@ const server = http.createServer(async (req, res) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') return sendJson(res, 405, { error: 'Method not allowed' });
     let pathname = decodeURIComponent(url.pathname === '/' ? '/index.html' : url.pathname);
     // The app is self-contained. Never expose source, payment data or environment files.
-    if (pathname !== '/index.html') return sendJson(res, 404, { error: 'Not found' });
+    if (pathname !== '/index.html' && pathname !== '/assets/courts/kristall.jpg') return sendJson(res, 404, { error: 'Not found' });
     const file = path.resolve(ROOT, `.${pathname}`);
     if (!file.startsWith(`${ROOT}${path.sep}`) || file.startsWith(`${DATA_DIR}${path.sep}`)) return sendJson(res, 403, { error: 'Forbidden' });
     const content = await fs.readFile(file);
-    res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' });
+    res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': pathname === '/index.html' ? 'no-cache' : 'public, max-age=86400', 'X-Content-Type-Options': 'nosniff' });
     if (req.method === 'HEAD') return res.end();
     res.end(content);
   } catch (error) {
