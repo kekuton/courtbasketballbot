@@ -104,6 +104,23 @@ test('court chats are isolated, validate court IDs and preserve the legacy globa
   assert.deepEqual((await read('chat-reports.json')).map(report => report.messageId), ['zelenka-old']);
 });
 
+test('chat messages expose validated Telegram profile photos in global and court rooms', async () => {
+  await write('chat-messages.json', [
+    { id: 'old-photo', userId: '713', name: 'Старый игрок', text: 'Привет', createdAt: 1 },
+    { id: 'bad-photo', userId: '714', name: 'Без фото', text: 'Привет', createdAt: 2, photoUrl: 'https://example.com/avatar.jpg' }
+  ]);
+  await write('profiles.json', { '713': { photoUrl: 'https://t.me/i/userpic/713.jpg' } });
+
+  const legacy = (await api(700, '/api/chat')).messages;
+  assert.equal(legacy.find(message => message.id === 'old-photo').photoUrl, 'https://t.me/i/userpic/713.jpg');
+  assert.equal(legacy.find(message => message.id === 'bad-photo').photoUrl, '');
+
+  assert.equal((await api(715, '/api/chat', 'POST', { text: 'Общее с фото' }, 'https://t.me/i/userpic/715.jpg')).status, 201);
+  assert.equal((await api(716, '/api/chat', 'POST', { text: 'Площадка с фото', courtId: 'school3' }, 'https://t.me/i/userpic/716.jpg')).status, 201);
+  assert.equal((await api(700, '/api/chat')).messages.find(message => message.userId === '715').photoUrl, 'https://t.me/i/userpic/715.jpg');
+  assert.equal((await api(700, '/api/chat?courtId=school3')).messages.find(message => message.userId === '716').photoUrl, 'https://t.me/i/userpic/716.jpg');
+});
+
 test('legacy court records migrate to Zelenka and its photo is served locally', async () => {
   const now = Date.now();
   await write('games.json', [{ id: 'legacy-game', courtId: 'gorky', time: now + 60_000, format: '3×3', capacity: 4, createdBy: '1', players: ['1'] }]);

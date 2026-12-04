@@ -24,6 +24,14 @@ const COURT_IDS = new Set(['zelenka', 'kristall', 'school8', 'school3']);
 const FORMATS = new Set(['3×3', '5×5', 'Броски']);
 const COURT_LABELS = { zelenka: 'площадка «Зелёнка»', kristall: 'Дворец спорта «Кристалл»', school8: 'площадка СОШ №8', school3: 'площадка СОШ №3' };
 
+function cleanTelegramPhotoUrl(value) {
+  if (typeof value !== 'string') return '';
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && url.hostname === 't.me' && url.pathname.startsWith('/i/userpic/') ? url.href : '';
+  } catch { return ''; }
+}
+
 let writes = Promise.resolve();
 const chatRate = new Map();
 let reminderScanRunning = false;
@@ -152,7 +160,7 @@ function verifyTelegramInitData(initData) {
   let user;
   try { user = JSON.parse(params.get('user') || 'null'); } catch { user = null; }
   if (!user || !Number.isSafeInteger(Number(user.id))) throw Object.assign(new Error('Telegram user is missing'), { status: 401 });
-  return { id: String(user.id), name: String(user.first_name || 'Игрок').slice(0, 64), username: /^[a-zA-Z0-9_]{5,32}$/.test(user.username || '') ? user.username : '', photoUrl: /^https:\/\/t\.me\/i\/userpic\//.test(user.photo_url || '') ? user.photo_url : '' };
+  return { id: String(user.id), name: String(user.first_name || 'Игрок').slice(0, 64), username: /^[a-zA-Z0-9_]{5,32}$/.test(user.username || '') ? user.username : '', photoUrl: cleanTelegramPhotoUrl(user.photo_url) };
 }
 
 function readBody(req) {
@@ -236,10 +244,12 @@ async function api(req, res, url) {
   if (req.method === 'GET' && url.pathname === '/api/chat') {
     const courtId = url.searchParams.get('courtId');
     if (courtId !== null && !COURT_IDS.has(courtId)) return sendJson(res, 400, { error: 'Неизвестная площадка' });
-    const messages = await readJsonFile(CHAT_FILE, []), blocks = await readJsonFile(BLOCKS_FILE, {});
+    const [messages, blocks, profiles] = await Promise.all([readJsonFile(CHAT_FILE, []), readJsonFile(BLOCKS_FILE, {}), readJsonFile(PROFILES_FILE, {})]);
     const blockedUsers = new Set(blocks[user.id] || []);
     const inRoom = message => courtId === null ? !message.courtId : message.courtId === courtId;
-    return sendJson(res, 200, { messages: messages.filter(message => inRoom(message) && !message.hidden && !blockedUsers.has(message.userId)).slice(-100) });
+    const visibleMessages = messages.filter(message => inRoom(message) && !message.hidden && !blockedUsers.has(message.userId)).slice(-100)
+      .map(message => ({ ...message, photoUrl: cleanTelegramPhotoUrl(message.photoUrl) || cleanTelegramPhotoUrl(profiles[message.userId]?.photoUrl) }));
+    return sendJson(res, 200, { messages: visibleMessages });
   }
 
   if (req.method === 'POST' && url.pathname === '/api/chat') {
@@ -254,7 +264,7 @@ async function api(req, res, url) {
     let message;
     const task = writes.then(async () => {
       const messages = await readJsonFile(CHAT_FILE, []), profiles = await readJsonFile(PROFILES_FILE, {});
-      message = { id: crypto.randomUUID(), userId: user.id, name: profiles[user.id]?.nickname || user.name, text, createdAt: now, ...(courtId ? { courtId } : {}) };
+      message = { id: crypto.randomUUID(), userId: user.id, name: profiles[user.id]?.nickname || user.name, text, createdAt: now, ...(courtId ? { courtId } : {}), ...(user.photoUrl ? { photoUrl: user.photoUrl } : {}) };
       messages.push(message);
       const inRoom = item => courtId ? item.courtId === courtId : !item.courtId;
       const storedMessages = [...messages.filter(item => !inRoom(item)), ...messages.filter(inRoom).slice(-200)];

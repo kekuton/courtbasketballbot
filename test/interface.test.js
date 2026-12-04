@@ -123,8 +123,13 @@ test('court details open the matching court chat without changing the global cha
 });
 
 test('court chat loads and sends through the scoped chat endpoint', async () => {
+  const failedAvatar = { parentElement: { dataset: { initial: 'И' }, textContent: '' }, dataset: { initial: 'И' }, onerror: null };
+  const chatMessages = {
+    scrollHeight: 0, scrollTop: 0, clientHeight: 0, innerHTML: '',
+    querySelectorAll: selector => selector === '.chat-avatar img' ? [failedAvatar] : []
+  };
   const nodes = new Map([
-    ['chatMessages', { scrollHeight: 0, scrollTop: 0, clientHeight: 0, innerHTML: '', querySelectorAll: () => [] }],
+    ['chatMessages', chatMessages],
     ['chatStatus', { textContent: '' }],
     ['chatInput', { value: ' Зелёнка ', focus() {} }]
   ]);
@@ -145,16 +150,24 @@ test('court chat loads and sends through the scoped chat endpoint', async () => 
     gamesApi: async (route, method, body) => {
       calls.push({ route, method, body });
       if (method === 'POST') ctx.chatRoomVersion++;
-      return { messages: [] };
+      return { messages: [
+        { id: 'photo', userId: '2', name: 'Игрок', text: 'С фото', createdAt: Date.now(), photoUrl: 'https://t.me/i/userpic/2.jpg' },
+        { id: 'fallback', userId: '3', name: 'Борис', text: 'Без фото', createdAt: Date.now() }
+      ] };
     },
     Date,
     encodeURIComponent
   });
   vm.runInContext(functionSource('escapeChat'), ctx);
+  vm.runInContext(functionSource('chatAvatarMarkup'), ctx);
   vm.runInContext(functionSource('loadChat'), ctx);
   vm.runInContext(functionSource('sendChatMessage'), ctx);
 
   await vm.runInContext('loadChat()', ctx);
+  assert.match(nodes.get('chatMessages').innerHTML, /<img src="https:\/\/t\.me\/i\/userpic\/2\.jpg"/);
+  assert.match(nodes.get('chatMessages').innerHTML, /aria-hidden="true">Б<\/span>/);
+  failedAvatar.onerror();
+  assert.equal(failedAvatar.parentElement.textContent, 'И');
   await vm.runInContext("sendChatMessage({preventDefault(){}})", ctx);
   assert.equal(calls[0].route, '/api/chat?courtId=zelenka');
   assert.equal(calls[1].route, '/api/chat');
