@@ -166,11 +166,15 @@ function cleanGame(game) {
   };
 }
 
+const courtPlus = require('./court-plus')({ dataDir: DATA_DIR, botToken: BOT_TOKEN, readJsonFile, updateStore, readGames, sendJson, readBody });
+
 async function api(req, res, url) {
   if (!BOT_TOKEN) return sendJson(res, 503, { error: 'Server needs TELEGRAM_BOT_TOKEN' });
   let user;
   try { user = verifyTelegramInitData(req.headers['x-telegram-init-data']); }
   catch (error) { return sendJson(res, error.status || 401, { error: error.message }); }
+
+  if (await courtPlus.api(req, res, url, user)) return;
 
   if (req.method === 'GET' && url.pathname === '/api/activity') {
     return sendJson(res, 200, await activitySnapshot(user.id));
@@ -261,7 +265,7 @@ async function api(req, res, url) {
   const publicProfileMatch = url.pathname.match(/^\/api\/profiles\/(\d{1,16})$/);
   if (req.method === 'GET' && publicProfileMatch) {
     const profiles = await readJsonFile(PROFILES_FILE, {});
-    return sendJson(res, 200, { userId: publicProfileMatch[1], profile: profiles[publicProfileMatch[1]] || null });
+    return sendJson(res, 200, { userId: publicProfileMatch[1], profile: profiles[publicProfileMatch[1]] || null, plus: await courtPlus.publicStatus(publicProfileMatch[1]) });
   }
 
   if (req.method === 'GET' && url.pathname === '/api/blocks') {
@@ -491,13 +495,18 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   try {
+    if (url.pathname === '/api/telegram/webhook') return await courtPlus.webhook(req, res);
+    if (url.pathname === '/api/plus/admin/refund') return await courtPlus.admin(req, res);
+    if (url.pathname === '/api/plus/catalog' && req.method === 'GET') return sendJson(res, 200, courtPlus.catalog());
     if (url.pathname.startsWith('/api/')) return await api(req, res, url);
     if (req.method !== 'GET' && req.method !== 'HEAD') return sendJson(res, 405, { error: 'Method not allowed' });
     let pathname = decodeURIComponent(url.pathname === '/' ? '/index.html' : url.pathname);
+    // The app is self-contained. Never expose source, payment data or environment files.
+    if (pathname !== '/index.html') return sendJson(res, 404, { error: 'Not found' });
     const file = path.resolve(ROOT, `.${pathname}`);
     if (!file.startsWith(`${ROOT}${path.sep}`) || file.startsWith(`${DATA_DIR}${path.sep}`)) return sendJson(res, 403, { error: 'Forbidden' });
     const content = await fs.readFile(file);
-    res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'X-Content-Type-Options': 'nosniff' });
+    res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' });
     if (req.method === 'HEAD') return res.end();
     res.end(content);
   } catch (error) {
@@ -507,7 +516,11 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-if (require.main === module) server.listen(PORT, '0.0.0.0', () => {
+if (require.main === module && process.argv[2] === '--plus-payments') {
+  courtPlus.adminPayments().then(rows => console.log(JSON.stringify(rows, null, 2))).catch(error => { console.error(error.message); process.exitCode = 1; });
+} else if (require.main === module && process.argv[2] === '--plus-refund') {
+  courtPlus.requestAdminRefund(process.argv[3]).then(console.log).catch(error => { console.error(error.message); process.exitCode = 1; });
+} else if (require.main === module) server.listen(PORT, '0.0.0.0', () => {
   console.log(`COURT server listening on :${PORT}`);
   scanGameReminders();
   const reminderTimer = setInterval(scanGameReminders, 60_000);
@@ -515,6 +528,7 @@ if (require.main === module) server.listen(PORT, '0.0.0.0', () => {
   scanRecruitmentAlerts();
   const recruitmentTimer = setInterval(scanRecruitmentAlerts, 15_000);
   recruitmentTimer.unref();
+  courtPlus.start().catch(() => console.warn('COURT Plus: payment setup failed; purchases disabled. Restart to retry.'));
 });
 
 module.exports = { server, scanRecruitmentAlerts, scanGameReminders };
