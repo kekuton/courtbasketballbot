@@ -20,9 +20,9 @@ const CHECKIN_FORMATS = new Set(['Просто бросаю', '3×3', '5×5']);
 const PORT = Number(process.env.PORT || 8080);
 const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
 const MAX_AUTH_AGE = 12 * 60 * 60;
-const COURT_IDS = new Set(['zelenka', 'kristall', 'school8', 'school3', 'school11', 'school14', 'school23', 'amurskaya']);
+const COURT_IDS = new Set(['zelenka', 'kristall', 'school8', 'school3']);
 const FORMATS = new Set(['3×3', '5×5', 'Броски']);
-const COURT_LABELS = { zelenka: 'площадка «Зелёнка»', kristall: 'Дворец спорта «Кристалл»', school8: 'площадка СОШ №8', school3: 'площадка СОШ №3', school11: 'площадка СОШ №11', school14: 'площадка СОШ №14', school23: 'площадка СОШ №23', amurskaya: 'площадка Амурская × Поповича' };
+const COURT_LABELS = { zelenka: 'площадка «Зелёнка»', kristall: 'Дворец спорта «Кристалл»', school8: 'площадка СОШ №8', school3: 'площадка СОШ №3' };
 
 let writes = Promise.resolve();
 const chatRate = new Map();

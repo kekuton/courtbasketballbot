@@ -58,6 +58,9 @@ test('activity requires Telegram authentication; invalid check-ins are rejected'
   assert.equal((await nativeFetch(base + '/api/activity', { headers: { 'X-Telegram-Init-Data': auth(1, 1) } })).status, 401);
   assert.equal((await api(1, '/api/checkin', 'POST', { courtId: 'unknown', format: '3×3' })).status, 400);
   assert.equal((await api(1, '/api/checkin', 'POST', { courtId: 'gorky', format: '3×3' })).status, 400);
+  for (const courtId of ['school11', 'school14', 'school23', 'amurskaya']) {
+    assert.equal((await api(1, '/api/checkin', 'POST', { courtId, format: '3×3' })).status, 400);
+  }
   assert.equal((await api(1, '/api/checkin', 'POST', { courtId: 'zelenka', format: 'bad' })).status, 400);
   assert.equal((await api(1, '/api/checkin', 'POST', null)).status, 400);
 });

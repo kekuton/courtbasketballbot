@@ -33,6 +33,7 @@ test('Zelenka uses the verified location and photo; browser records migrate from
   assert.deepEqual([zelenka.lat, zelenka.lng], [46.941696, 142.750085]);
   assert.equal(courts.find(court => court.id === 'school8').photo, 'assets/courts/school8.jpg');
   assert.equal(courts.find(court => court.id === 'school3').photo, 'assets/courts/school3.jpg');
+  assert.deepEqual(Array.from(courts, court => court.id).sort(), ['kristall', 'school3', 'school8', 'zelenka']);
 
   const storage = new Map([
     ['court-checkin', JSON.stringify({ courtId: 'gorky', format: '3×3' })],
