@@ -1,0 +1,154 @@
+const { test, before, beforeEach, after } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const crypto = require('node:crypto');
+
+let app, base, dir, deliveries, failDelivery, duringDelivery;
+const nativeFetch = global.fetch;
+const token = 'court-local-test-token-not-a-real-bot';
+function auth(id, date = Math.floor(Date.now() / 1000)) {
+  const params = new URLSearchParams({ auth_date: String(date), user: JSON.stringify({ id, first_name: 'Игрок ' + id }) });
+  const checked = [...params.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k}=${v}`).join('\n');
+  const key = crypto.createHmac('sha256', 'WebAppData').update(token).digest();
+  params.set('hash', crypto.createHmac('sha256', key).update(checked).digest('hex'));
+  return params.toString();
+}
+async function api(id, route, method = 'GET', body) {
+  const result = await nativeFetch(base + route, { method, headers: { 'X-Telegram-Init-Data': auth(id), 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+  return { status: result.status, ...(await result.json()) };
+}
+const subscribe = (id, courtId = 'gorky', enabled = true) => api(id, '/api/court-subscriptions', 'POST', { courtId, enabled });
+const recruit = (id, gameId, enabled = true) => api(id, `/api/games/${gameId}/recruit`, 'POST', { enabled });
+async function createGame(id = 1, capacity = 4, minutes = 60) {
+  const result = await api(id, '/api/games', 'POST', { courtId: 'gorky', time: Date.now() + minutes * 60_000, capacity, format: '3×3' });
+  assert.equal(result.status, 201); return result.game;
+}
+const read = file => fs.readFile(path.join(dir, file), 'utf8').then(JSON.parse);
+const write = (file, value) => fs.writeFile(path.join(dir, file), JSON.stringify(value));
+
+before(async () => {
+  dir = await fs.mkdtemp(path.join(os.tmpdir(), 'court-community-test-'));
+  process.env.TELEGRAM_BOT_TOKEN = token;
+  process.env.COURT_DATA_DIR = dir;
+  app = require('../server');
+  await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+  base = `http://127.0.0.1:${app.server.address().port}`;
+  global.fetch = async (url, options) => {
+    assert.ok(String(url).startsWith(`https://api.telegram.org/bot${token}/`), 'No external requests in tests');
+    deliveries.push(JSON.parse(options.body));
+    if (duringDelivery) { const action = duringDelivery; duringDelivery = null; await action(); }
+    return new Response(JSON.stringify(failDelivery ? { ok: false, description: 'Simulated delivery failure' } : { ok: true }), { status: failDelivery ? 429 : 200 });
+  };
+});
+beforeEach(async () => {
+  deliveries = []; failDelivery = false; duringDelivery = null;
+  for (const [file, value] of Object.entries({ 'games.json': [], 'checkins.json': {}, 'court-subscriptions.json': {}, 'profiles.json': {}, 'chat-blocks.json': {}, 'notifications.json': {} })) await write(file, value);
+});
+after(async () => {
+  global.fetch = nativeFetch;
+  await new Promise(resolve => app.server.close(resolve));
+  await fs.rm(dir, { recursive: true, force: true });
+});
+
+test('activity requires Telegram authentication; invalid check-ins are rejected', async () => {
+  assert.equal((await nativeFetch(base + '/api/activity')).status, 401);
+  assert.equal((await nativeFetch(base + '/api/activity', { headers: { 'X-Telegram-Init-Data': auth(1, 1) } })).status, 401);
+  assert.equal((await api(1, '/api/checkin', 'POST', { courtId: 'unknown', format: '3×3' })).status, 400);
+  assert.equal((await api(1, '/api/checkin', 'POST', { courtId: 'gorky', format: 'bad' })).status, 400);
+  assert.equal((await api(1, '/api/checkin', 'POST', null)).status, 400);
+});
+
+test('one shared check-in per player; another device sees it; renewal, moving and leaving work', async () => {
+  let result = await api(1, '/api/checkin', 'POST', { courtId: 'gorky', format: '3×3', userId: '99' });
+  assert.equal(result.status, 200); assert.equal(result.mine.courtId, 'gorky');
+  assert.equal(result.mine.expiresAt - result.mine.updatedAt, 7200000);
+  let other = await api(2, '/api/activity');
+  assert.equal(other.mine, null); assert.equal(other.courts.find(c => c.courtId === 'gorky').players[0].userId, '1');
+  await api(1, '/api/checkin', 'POST', { courtId: 'gorky', format: '5×5' });
+  other = await api(2, '/api/activity'); assert.equal(other.courts.find(c => c.courtId === 'gorky').players.length, 1);
+  assert.equal(other.courts.find(c => c.courtId === 'gorky').players[0].format, '5×5');
+  await api(1, '/api/checkin', 'POST', { courtId: 'kristall', format: 'Просто бросаю' });
+  other = await api(2, '/api/activity'); assert.equal(other.courts.find(c => c.courtId === 'gorky').players.length, 0);
+  assert.equal(other.courts.find(c => c.courtId === 'kristall').players.length, 1);
+  await api(2, '/api/checkin', 'DELETE', { userId: '1' });
+  assert.ok((await api(1, '/api/activity')).mine);
+  await api(1, '/api/checkin', 'DELETE'); assert.equal((await api(1, '/api/activity')).mine, null);
+});
+
+test('expired presence disappears and parallel check-ins do not overwrite each other', async () => {
+  await Promise.all(Array.from({ length: 10 }, (_, n) => api(n + 1, '/api/checkin', 'POST', { courtId: 'gorky', format: '3×3' })));
+  assert.equal((await api(1, '/api/activity')).courts.find(c => c.courtId === 'gorky').players.length, 10);
+  const rows = await read('checkins.json'); rows['1'].expiresAt = Date.now() - 1; await write('checkins.json', rows);
+  const result = await api(1, '/api/activity'); assert.equal(result.mine, null); assert.equal(result.courts.find(c => c.courtId === 'gorky').players.length, 9);
+});
+
+test('subscriptions are explicit, independent and retained under concurrent updates', async () => {
+  assert.deepEqual((await api(1, '/api/court-subscriptions')).courtIds, []);
+  await Promise.all([subscribe(1, 'gorky'), subscribe(1, 'kristall'), subscribe(2, 'gorky')]);
+  assert.deepEqual(new Set((await api(1, '/api/court-subscriptions')).courtIds), new Set(['gorky', 'kristall']));
+  await subscribe(1, 'gorky', false);
+  assert.deepEqual((await api(1, '/api/court-subscriptions')).courtIds, ['kristall']);
+  assert.deepEqual((await api(2, '/api/court-subscriptions')).courtIds, ['gorky']);
+  assert.equal((await subscribe(1, 'unknown')).status, 400);
+});
+
+test('only the organizer recruits; alerts respect court subscriptions, membership and blocks', async () => {
+  const game = await createGame();
+  assert.equal(game.createdBy, '1');
+  await Promise.all([subscribe(2), subscribe(3, 'kristall'), subscribe(4), subscribe(5)]);
+  await api(4, `/api/games/${game.id}/join`, 'POST', {});
+  await api(5, '/api/blocks', 'POST', { userId: '1', blocked: true });
+  assert.equal((await recruit(2, game.id)).status, 403);
+  const result = await recruit(1, game.id); assert.equal(result.status, 200); assert.equal(result.game.recruiting, true);
+  assert.equal(result.game.recruitment, undefined, 'Private delivery targets must not leak');
+  await app.scanRecruitmentAlerts(); await app.scanRecruitmentAlerts();
+  assert.deepEqual(deliveries.map(d => d.chat_id), ['2']); assert.match(deliveries[0].text, /свободных мест: 2/);
+  assert.match(deliveries[0].text, /Сахалин/);
+  await recruit(1, game.id); await app.scanRecruitmentAlerts(); assert.equal(deliveries.length, 1);
+});
+
+test('unsubscribe or stop before delivery cancels queued alerts', async () => {
+  let game = await createGame(); await subscribe(2); await recruit(1, game.id); await subscribe(2, 'gorky', false);
+  await app.scanRecruitmentAlerts(); assert.equal(deliveries.length, 0);
+  game = await createGame(); await subscribe(2); await recruit(1, game.id); await recruit(1, game.id, false);
+  await app.scanRecruitmentAlerts(); assert.equal(deliveries.length, 0);
+});
+
+test('filling the game stops recruitment; leaving does not restart invitations; retries are limited', async () => {
+  const game = await createGame(1, 2); await subscribe(3); await recruit(1, game.id);
+  const responses = await Promise.all([api(2, `/api/games/${game.id}/join`, 'POST', {}), api(4, `/api/games/${game.id}/join`, 'POST', {})]);
+  assert.deepEqual(responses.map(r => r.status).sort(), [200, 409]);
+  let listed = (await api(1, '/api/games')).games[0]; assert.equal(listed.recruiting, false);
+  await app.scanRecruitmentAlerts(); assert.equal(deliveries.length, 0);
+  assert.equal((await recruit(1, game.id)).status, 409);
+  await api(Number(listed.players.find(id => id !== '1')), `/api/games/${game.id}/leave`, 'POST', {});
+  assert.equal((await recruit(1, game.id)).status, 429);
+  const stored = await read('games.json'); stored[0].lastRecruitAt = Date.now() - 1800001; await write('games.json', stored);
+  assert.equal((await recruit(1, game.id)).status, 200);
+});
+
+test('recipient cooldown spans games and failed deliveries are not repeatedly sent', async () => {
+  await subscribe(2); const first = await createGame(); await recruit(1, first.id);
+  failDelivery = true; await app.scanRecruitmentAlerts(); assert.equal(deliveries.length, 1);
+  failDelivery = false; await app.scanRecruitmentAlerts(); assert.equal(deliveries.length, 1);
+  const second = await createGame(3); await recruit(3, second.id); await app.scanRecruitmentAlerts(); assert.equal(deliveries.length, 1);
+});
+
+test('expired games cannot recruit or send queued alerts', async () => {
+  const game = await createGame(); await subscribe(2); await recruit(1, game.id);
+  const stored = await read('games.json'); stored[0].time = Date.now() - 1; await write('games.json', stored);
+  assert.equal((await recruit(1, game.id)).status, 404);
+  await app.scanRecruitmentAlerts(); assert.equal(deliveries.length, 0);
+});
+
+test('reminder delivery does not overwrite a concurrent opt-out', async () => {
+  const game = await createGame(1, 4, 15);
+  await api(2, `/api/games/${game.id}/join`, 'POST', {});
+  await api(2, '/api/notifications', 'POST', { enabled: true });
+  duringDelivery = () => api(2, '/api/notifications', 'POST', { enabled: false });
+  await app.scanGameReminders();
+  assert.equal((await api(2, '/api/notifications')).enabled, false);
+  assert.deepEqual((await read('notifications.json'))['2'].delivered, [game.id]);
+});

@@ -12,6 +12,11 @@ const PROFILES_FILE = path.join(DATA_DIR, 'profiles.json');
 const BLOCKS_FILE = path.join(DATA_DIR, 'chat-blocks.json');
 const REPORTS_FILE = path.join(DATA_DIR, 'chat-reports.json');
 const TEAMS_FILE = path.join(DATA_DIR, 'teams.json');
+const CHECKINS_FILE = path.join(DATA_DIR, 'checkins.json');
+const SUBSCRIPTIONS_FILE = path.join(DATA_DIR, 'court-subscriptions.json');
+const CHECKIN_TTL = 2 * 60 * 60 * 1000;
+const RECRUIT_COOLDOWN = 30 * 60 * 1000;
+const CHECKIN_FORMATS = new Set(['Просто бросаю', '3×3', '5×5']);
 const PORT = Number(process.env.PORT || 8080);
 const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
 const MAX_AUTH_AGE = 12 * 60 * 60;
@@ -22,6 +27,7 @@ const COURT_LABELS = { gorky: 'площадка на улице Горького
 let writes = Promise.resolve();
 const chatRate = new Map();
 let reminderScanRunning = false;
+let recruitmentScanRunning = false;
 
 async function readJsonFile(file, fallback) {
   try { return JSON.parse(await fs.readFile(file, 'utf8')); }
@@ -37,6 +43,40 @@ function saveJsonFile(file, value) {
   });
   writes = task.catch(() => {});
   return task;
+}
+
+// Keep the read, mutation and atomic replacement in the same queue.
+function updateStore(file, fallback, mutator) {
+  const task = writes.then(async () => {
+    const value = await readJsonFile(file, fallback);
+    const result = await mutator(value);
+    await fs.mkdir(DATA_DIR, { recursive: true });
+    const temp = `${file}.${process.pid}.tmp`;
+    await fs.writeFile(temp, JSON.stringify(value, null, 2), { mode: 0o600 });
+    await fs.rename(temp, file);
+    return result;
+  });
+  writes = task.catch(() => {});
+  return task;
+}
+
+async function activitySnapshot(userId) {
+  const [checkins, profiles] = await Promise.all([
+    readJsonFile(CHECKINS_FILE, {}), readJsonFile(PROFILES_FILE, {})
+  ]);
+  const now = Date.now();
+  const players = Object.entries(checkins).filter(([, entry]) => entry.expiresAt > now && COURT_IDS.has(entry.courtId));
+  return {
+    serverTime: now,
+    mine: checkins[userId]?.expiresAt > now ? checkins[userId] : null,
+    courts: [...COURT_IDS].map(courtId => {
+      const present = players.filter(([, entry]) => entry.courtId === courtId).map(([id, entry]) => ({
+        userId: id, name: profiles[id]?.nickname || entry.name || 'Игрок',
+        format: entry.format, updatedAt: entry.updatedAt, expiresAt: entry.expiresAt
+      })).sort((a, b) => b.updatedAt - a.updatedAt);
+      return { courtId, players: present };
+    })
+  };
 }
 
 async function updateTeams(mutator) {
@@ -103,7 +143,11 @@ function readBody(req) {
   return new Promise((resolve, reject) => {
     let data = '';
     req.on('data', chunk => { data += chunk; if (data.length > 32_000) reject(Object.assign(new Error('Request too large'), { status: 413 })); });
-    req.on('end', () => { try { resolve(data ? JSON.parse(data) : {}); } catch { reject(Object.assign(new Error('Invalid JSON'), { status: 400 })); } });
+    req.on('end', () => { try {
+      const body = data ? JSON.parse(data) : {};
+      if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('Invalid body');
+      resolve(body);
+    } catch { reject(Object.assign(new Error('Invalid JSON object'), { status: 400 })); } });
     req.on('error', reject);
   });
 }
@@ -114,7 +158,12 @@ function sendJson(res, status, value) {
 }
 
 function cleanGame(game) {
-  return { id: game.id, courtId: game.courtId, time: game.time, format: game.format, capacity: game.capacity, players: game.players };
+  return {
+    id: game.id, courtId: game.courtId, time: game.time, format: game.format,
+    capacity: game.capacity, players: game.players, createdBy: game.createdBy,
+    recruiting: Boolean(game.recruitment?.active && game.time > Date.now() && game.players.length < game.capacity),
+    recruitAvailableAt: game.lastRecruitAt ? game.lastRecruitAt + RECRUIT_COOLDOWN : 0
+  };
 }
 
 async function api(req, res, url) {
@@ -122,6 +171,47 @@ async function api(req, res, url) {
   let user;
   try { user = verifyTelegramInitData(req.headers['x-telegram-init-data']); }
   catch (error) { return sendJson(res, error.status || 401, { error: error.message }); }
+
+  if (req.method === 'GET' && url.pathname === '/api/activity') {
+    return sendJson(res, 200, await activitySnapshot(user.id));
+  }
+
+  if (url.pathname === '/api/checkin' && req.method === 'POST') {
+    const body = await readBody(req);
+    if (!COURT_IDS.has(body.courtId) || !CHECKIN_FORMATS.has(body.format)) {
+      return sendJson(res, 400, { error: 'Выбери площадку и формат игры' });
+    }
+    await updateStore(CHECKINS_FILE, {}, checkins => {
+      const now = Date.now();
+      for (const [id, entry] of Object.entries(checkins)) if (entry.expiresAt <= now) delete checkins[id];
+      checkins[user.id] = { courtId: body.courtId, format: body.format, name: user.name, updatedAt: now, expiresAt: now + CHECKIN_TTL };
+    });
+    return sendJson(res, 200, await activitySnapshot(user.id));
+  }
+
+  if (url.pathname === '/api/checkin' && req.method === 'DELETE') {
+    await updateStore(CHECKINS_FILE, {}, checkins => { delete checkins[user.id]; });
+    return sendJson(res, 200, await activitySnapshot(user.id));
+  }
+
+  if (url.pathname === '/api/court-subscriptions' && req.method === 'GET') {
+    const subscriptions = await readJsonFile(SUBSCRIPTIONS_FILE, {});
+    return sendJson(res, 200, { courtIds: subscriptions[user.id] || [] });
+  }
+
+  if (url.pathname === '/api/court-subscriptions' && req.method === 'POST') {
+    const body = await readBody(req);
+    if (!COURT_IDS.has(body.courtId) || typeof body.enabled !== 'boolean') {
+      return sendJson(res, 400, { error: 'Некорректная подписка' });
+    }
+    const courtIds = await updateStore(SUBSCRIPTIONS_FILE, {}, subscriptions => {
+      const ids = new Set(subscriptions[user.id] || []);
+      if (body.enabled) ids.add(body.courtId); else ids.delete(body.courtId);
+      subscriptions[user.id] = [...ids];
+      return subscriptions[user.id];
+    });
+    return sendJson(res, 200, { courtIds });
+  }
 
   if (req.method === 'GET' && url.pathname === '/api/chat') {
     const messages = await readJsonFile(CHAT_FILE, []), blocks = await readJsonFile(BLOCKS_FILE, {});
@@ -211,10 +301,10 @@ async function api(req, res, url) {
   if (url.pathname === '/api/notifications' && req.method === 'POST') {
     const body = await readBody(req);
     if (typeof body.enabled !== 'boolean') return sendJson(res, 400, { error: 'Некорректная настройка' });
-    const settings = await readJsonFile(NOTIFICATIONS_FILE, {});
-    settings[user.id] = { ...(settings[user.id] || {}), enabled: body.enabled };
-    await saveJsonFile(NOTIFICATIONS_FILE, settings);
-    return sendJson(res, 200, { enabled: settings[user.id].enabled });
+    await updateStore(NOTIFICATIONS_FILE, {}, settings => {
+      settings[user.id] = { ...(settings[user.id] || {}), enabled: body.enabled };
+    });
+    return sendJson(res, 200, { enabled: body.enabled });
   }
 
   if (req.method === 'GET' && url.pathname === '/api/teams') {
@@ -268,6 +358,34 @@ async function api(req, res, url) {
     return sendJson(res, 201, { game: cleanGame(game) });
   }
 
+  const recruitMatch = url.pathname.match(/^\/api\/games\/([\w-]+)\/recruit$/);
+  if (req.method === 'POST' && recruitMatch) {
+    const body = await readBody(req);
+    if (typeof body.enabled !== 'boolean') return sendJson(res, 400, { error: 'Укажи статус поиска игроков' });
+    let result, queued = 0;
+    const status = await updateGames(async games => {
+      const game = games.find(item => item.id === recruitMatch[1]);
+      if (!game || game.time <= Date.now()) return 404;
+      if (game.createdBy !== user.id) return 403;
+      if (!body.enabled) {
+        if (game.recruitment) game.recruitment.active = false;
+      } else if (!game.recruitment?.active) {
+        if (game.players.length >= game.capacity) return 409;
+        if (game.lastRecruitAt && Date.now() - game.lastRecruitAt < RECRUIT_COOLDOWN) return 429;
+        const subscriptions = await readJsonFile(SUBSCRIPTIONS_FILE, {});
+        const targets = Object.entries(subscriptions).filter(([id, ids]) => id !== user.id && !game.players.includes(id) && ids.includes(game.courtId)).map(([id]) => id);
+        game.lastRecruitAt = Date.now();
+        game.recruitment = { active: true, round: crypto.randomUUID(), targets, attempted: [] };
+        queued = targets.length;
+      }
+      result = cleanGame(game);
+      return 200;
+    });
+    const messages = { 404: 'Игра уже недоступна', 403: 'Поиск включает только организатор', 409: 'Все места уже заняты', 429: 'Повторное приглашение можно отправить через 30 минут после предыдущего' };
+    if (status !== 200) return sendJson(res, status, { error: messages[status] });
+    return sendJson(res, 200, { game: result, queued });
+  }
+
   const match = url.pathname.match(/^\/api\/games\/([\w-]+)\/(join|leave)$/);
   if (req.method === 'POST' && match) {
     let result;
@@ -278,6 +396,7 @@ async function api(req, res, url) {
         if (!game.players.includes(user.id)) {
           if (game.players.length >= game.capacity) return 409;
           game.players.push(user.id);
+          if (game.players.length >= game.capacity && game.recruitment) game.recruitment.active = false;
         }
       } else game.players = game.players.filter(id => id !== user.id);
       result = cleanGame(game);
@@ -293,10 +412,42 @@ async function api(req, res, url) {
 async function sendTelegramMessage(chatId, text) {
   const response = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ chat_id: chatId, text, disable_web_page_preview: true })
+    body: JSON.stringify({ chat_id: chatId, text, disable_web_page_preview: true }),
+    signal: AbortSignal.timeout(8000)
   });
   const result = await response.json();
   if (!response.ok || !result.ok) throw new Error(result.description || 'Telegram sendMessage failed');
+}
+
+async function scanRecruitmentAlerts() {
+  if (recruitmentScanRunning || !BOT_TOKEN) return;
+  recruitmentScanRunning = true;
+  try {
+    const pending = (await readGames()).filter(game => game.recruitment?.active && game.time > Date.now());
+    for (const item of pending) {
+      for (const target of item.recruitment.targets.filter(id => !item.recruitment.attempted.includes(id))) {
+        // Claim persistently before sending: crashes or timeouts must not cause duplicate invitations.
+        const game = await updateGames(async games => {
+          const current = games.find(g => g.id === item.id);
+          const recruit = current?.recruitment;
+          if (!recruit?.active || recruit.round !== item.recruitment.round || current.time <= Date.now() || current.players.length >= current.capacity || recruit.attempted.includes(target)) return null;
+          recruit.attempted.push(target);
+          const [subscriptions, blocks] = await Promise.all([readJsonFile(SUBSCRIPTIONS_FILE, {}), readJsonFile(BLOCKS_FILE, {})]);
+          if (current.players.includes(target) || !subscriptions[target]?.includes(current.courtId) || blocks[target]?.includes(current.createdBy) || blocks[current.createdBy]?.includes(target)) return null;
+          if (games.some(g => g.recruitment?.deliveryAttemptAt?.[target] > Date.now() - RECRUIT_COOLDOWN)) return null;
+          recruit.deliveryAttemptAt ||= {};
+          recruit.deliveryAttemptAt[target] = Date.now();
+          return cleanGame(current);
+        });
+        if (!game) continue;
+        const when = new Intl.DateTimeFormat('ru-RU', { timeZone: 'Asia/Sakhalin', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(game.time);
+        try {
+          await sendTelegramMessage(target, `🏀 Ищем игроков на ${game.format}!\n${COURT_LABELS[game.courtId]}\n${when} (Сахалин) · свободных мест: ${game.capacity - game.players.length}.\nОткрой раздел «Игры» в COURT и присоединяйся.\nЭто подписка на площадку — её можно отключить в карточке площадки.`);
+        } catch (error) { console.warn('COURT recruitment delivery failed:', error.message); }
+      }
+    }
+  } catch (error) { console.error('COURT recruitment scan failed:', error.message); }
+  finally { recruitmentScanRunning = false; }
 }
 
 async function scanGameReminders() {
@@ -323,7 +474,12 @@ async function scanGameReminders() {
         }
       }
     }
-    if (changed) await saveJsonFile(NOTIFICATIONS_FILE, settings);
+    if (changed) await updateStore(NOTIFICATIONS_FILE, {}, latest => {
+      for (const [userId, preference] of Object.entries(settings)) {
+        if (!latest[userId]) continue;
+        latest[userId].delivered = [...new Set([...(latest[userId].delivered || []), ...(preference.delivered || [])])];
+      }
+    });
   } catch (error) {
     console.error('COURT reminder scan failed:', error);
   } finally {
@@ -351,9 +507,14 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, '0.0.0.0', () => {
+if (require.main === module) server.listen(PORT, '0.0.0.0', () => {
   console.log(`COURT server listening on :${PORT}`);
   scanGameReminders();
   const reminderTimer = setInterval(scanGameReminders, 60_000);
   reminderTimer.unref();
+  scanRecruitmentAlerts();
+  const recruitmentTimer = setInterval(scanRecruitmentAlerts, 15_000);
+  recruitmentTimer.unref();
 });
+
+module.exports = { server, scanRecruitmentAlerts, scanGameReminders };

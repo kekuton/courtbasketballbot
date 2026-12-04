@@ -223,6 +223,14 @@ svg.ui-icon { width: 21px; height: 21px; flex: 0 0 auto; fill: none; stroke: cur
 }
 @media(max-width:370px){.app{padding-left:14px;padding-right:14px}.mobile-brand{font-size:22px}.location{font-size:9px}.location .ui-icon{display:none}.header-profile{width:30px;height:30px}.hero-art{right:-85px;width:220px;opacity:.65}.hero-actions .btn{padding:11px 12px;font-size:10px}.navitem{font-size:8px}.game-card{padding:16px}.game-join{padding:10px;font-size:11px}.game-card h3{font-size:15px}.searchbox{padding:0 9px}.view-switch button{min-width:36px}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+
+/* Shared activity and opt-in recruitment. */
+.activity-status{margin-top:7px!important;font-size:11px!important;color:#a7bea0!important}.activity-status.activity-error{color:#ffb795!important}
+.checkin-status{padding:12px 14px;border:1px solid var(--line);border-radius:8px;font-size:12px;color:var(--muted);background:#293026;margin-bottom:18px}
+.leave-court{width:100%;min-height:46px;margin-top:8px;border:1px solid #6c4a3a;border-radius:9px;color:#ffad8e;font-size:13px}
+.court-presence{border-top:1px solid var(--line);padding-top:18px;margin:20px 0}.court-presence h4{font-size:15px;margin:0 0 12px}.presence-player{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}.presence-avatar{display:grid;place-items:center;flex:0 0 auto;width:36px;height:36px;background:#3a4430;color:#d3e2be;border-radius:50%;font-size:14px;font-weight:700}.presence-player strong,.presence-name{font-size:13px;font-weight:650}.presence-name{padding:0;min-height:30px;text-align:left;color:var(--orange)}.presence-player small{display:block;font-size:11px;color:var(--muted)}
+.court-subscription{padding:14px;border:1px solid #48553d;border-radius:10px;margin:18px 0;background:#252d21}.court-subscription button{width:100%;min-height:44px;font-size:13px;color:#d1dfc2;font-weight:650}.court-subscription button[aria-pressed=true]{color:var(--orange)}.court-subscription p{font-size:11px;margin:7px 0 0!important;line-height:1.6}
+.recruit-badge{display:flex;align-items:center;gap:8px;margin-top:16px;padding:10px 12px;border-radius:8px;background:#ff714519;color:#ffae8b;font-size:12px;font-weight:650}.recruit-badge .ui-icon{width:18px;height:18px}.recruit-controls{display:flex;flex-direction:column;gap:7px;border-top:1px solid var(--line);margin-top:16px;padding-top:14px}.recruit-controls button{display:flex;align-items:center;justify-content:center;gap:8px;border:1px solid #5b654e;border-radius:8px;min-height:44px;padding:10px 12px;font-size:12px}.recruit-controls button .ui-icon{width:18px;height:18px}.recruit-controls small{color:var(--muted);font-size:10px;line-height:1.6;text-align:center}
   </style>
 </head>
 <body>
@@ -273,7 +281,7 @@ svg.ui-icon { width: 21px; height: 21px; flex: 0 0 auto; fill: none; stroke: cur
       </div>
     </section>
     <section class="discovery" id="discovery" data-view="map" aria-labelledby="discoveryHeading">
-      <div class="discovery-top"><div class="discovery-title"><h2 id="discoveryHeading">Найди свой корт<span style="color:var(--orange)">.</span></h2><p id="directorySummary">Площадки Южно-Сахалинска</p></div><div class="discovery-controls"><label class="searchbox"><svg class="ui-icon" aria-hidden="true"><use href="#icon-search"></use></svg><input id="courtSearch" type="search" placeholder="Площадка или адрес" aria-label="Найти площадку по названию или адресу" autocomplete="off"></label><div class="view-switch" role="group" aria-label="Отображение площадок"><button class="active" id="mapViewBtn" aria-label="Показать карту" aria-pressed="true"><svg class="ui-icon" aria-hidden="true"><use href="#icon-map"></use></svg></button><button id="listViewBtn" aria-label="Показать список" aria-pressed="false"><svg class="ui-icon" aria-hidden="true"><use href="#icon-list"></use></svg></button></div></div></div>
+      <div class="discovery-top"><div class="discovery-title"><h2 id="discoveryHeading">Найди свой корт<span style="color:var(--orange)">.</span></h2><p id="directorySummary">Площадки Южно-Сахалинска</p><p id="activityStatus" class="activity-status" role="status">Загружаем отметки игроков…</p></div><div class="discovery-controls"><label class="searchbox"><svg class="ui-icon" aria-hidden="true"><use href="#icon-search"></use></svg><input id="courtSearch" type="search" placeholder="Площадка или адрес" aria-label="Найти площадку по названию или адресу" autocomplete="off"></label><div class="view-switch" role="group" aria-label="Отображение площадок"><button class="active" id="mapViewBtn" aria-label="Показать карту" aria-pressed="true"><svg class="ui-icon" aria-hidden="true"><use href="#icon-map"></use></svg></button><button id="listViewBtn" aria-label="Показать список" aria-pressed="false"><svg class="ui-icon" aria-hidden="true"><use href="#icon-list"></use></svg></button></div></div></div>
       <div class="court-workspace">
         <aside class="court-directory" aria-label="Список площадок"><div class="nearby-head"><h2>Все площадки <span id="activeCount"></span></h2><button id="refreshBtn" aria-label="Обновить список"><svg class="ui-icon" aria-hidden="true"><use href="#icon-refresh"></use></svg></button></div><div class="filters" role="group" aria-label="Фильтры площадок"><button class="chip active" data-filter="all" aria-pressed="true">Все</button><button class="chip" data-filter="active" aria-pressed="false">Играют сейчас</button><button class="chip" data-filter="near" aria-pressed="false">Рядом</button></div><section class="courts" id="courtList" aria-label="Найденные площадки" aria-live="polite"></section></aside>
         <section class="map" aria-label="Карта баскетбольных площадок"><div id="realMap"><div class="map-state"><svg class="ui-icon" aria-hidden="true"><use href="#icon-map"></use></svg><strong>Находим твой корт</strong><span>Загружаем карту Южно-Сахалинска</span><div class="map-loading-line"></div></div></div><div class="map-top"><div class="map-label"><span class="live-dot"></span>Южно-Сахалинск</div></div><div class="map-actions"><button class="map-action" id="locateBtn"><svg class="ui-icon" aria-hidden="true"><use href="#icon-locate"></use></svg>Я на карте</button></div></section>
@@ -287,8 +295,8 @@ svg.ui-icon { width: 21px; height: 21px; flex: 0 0 auto; fill: none; stroke: cur
   </main>
   <div class="overlay" id="welcomeModal"><section class="sheet welcome-sheet"><div class="handle"></div><div class="eyebrow">ДОБРО ПОЖАЛОВАТЬ В COURT</div><h3>Соберём твой профиль</h3><p>Так игрокам будет проще узнать тебя и позвать на любимую площадку.</p><label class="field-label" for="welcomeNickname">ИГРОВОЙ НИК</label><input class="field" id="welcomeNickname" maxlength="32" placeholder="Например, Кирилл"><label class="field-label" for="welcomePosition">ПОЗИЦИЯ НА ПЛОЩАДКЕ</label><select class="field" id="welcomePosition"><option>Любая позиция</option><option>Разыгрывающий</option><option>Атакующий защитник</option><option>Лёгкий форвард</option><option>Тяжёлый форвард</option><option>Центровой</option></select><label class="field-label" for="welcomeLevel">УРОВЕНЬ ИГРЫ</label><select class="field" id="welcomeLevel"><option>Начинающий</option><option selected>Любитель</option><option>Опытный</option></select><label class="field-label" for="welcomeCourt">ЛЮБИМАЯ ПЛОЩАДКА</label><select class="field" id="welcomeCourt"><option value="">Пока не выбрана</option></select><button class="submit" id="welcomeSave">Сохранить профиль</button><button class="profile-cancel" id="welcomeLater">Сделать позже</button></section></div>
   <div class="overlay" id="teamModal"><section class="sheet team-modal"><div class="handle"></div><button class="close" data-team-close>×</button><div class="eyebrow">КОМАНДА COURT</div><h3>Создать команду</h3><p>Добавь название и короткое описание. Игроки смогут найти команду и вступить по приглашению.</p><label class="field-label" for="teamName">НАЗВАНИЕ КОМАНДЫ</label><input class="field" id="teamName" maxlength="32" placeholder="Например, Южный кроссовер"><label class="field-label" for="teamDescription">ОПИСАНИЕ</label><textarea class="field" id="teamDescription" maxlength="160" rows="3" placeholder="Когда тренируетесь, какой формат любите"></textarea><button class="submit" id="saveTeam">Создать команду</button></section></div>
-  <div class="overlay" id="checkinModal"><section class="sheet"><div class="handle"></div><button class="close" data-close>×</button><h3>Отметиться на площадке</h3><p>Отметка будет видна другим игрокам и исчезнет через 2 часа.</p><div class="field-label">ВЫБЕРИ ПЛОЩАДКУ</div><select class="field" id="courtSelect"></select><div class="field-label">КАКОЙ ФОРМАТ?</div><div class="row" id="formatRow"><button class="selected">Просто бросаю</button><button>3×3</button><button>5×5</button></div><button class="submit" id="submitCheckin">Я на площадке · отметиться</button></section></div>
-  <div class="overlay" id="detailModal"><section class="sheet"><div class="handle"></div><button class="close" data-close>×</button><div class="eyebrow">ПЛОЩАДКА РЯДОМ</div><h3 id="detailName">Площадка</h3><p id="detailAddress"></p><div class="detail-meta"><div class="meta-box"><b id="detailPlayers">—</b><small>игроков сейчас</small></div><div class="meta-box"><b id="detailDistance">—</b><small>от вас</small></div><div class="meta-box"><b id="detailSurface">Открытая</b><small>покрытие и условия</small></div><div class="meta-box"><b id="detailUpdated">сейчас</b><small>последняя отметка</small></div></div><div class="detail-actions"><button id="detailJoin">Отметиться здесь</button><button class="secondary" id="detailFavorite">♡ В избранное</button></div></section></div>
+  <div class="overlay" id="checkinModal"><section class="sheet"><div class="handle"></div><button class="close" data-close>×</button><h3>Отметиться на площадке</h3><p id="checkinHelp">Отметка будет видна другим игрокам и исчезнет через 2 часа.</p><div id="currentCheckinStatus" class="checkin-status" role="status"></div><div class="field-label">ВЫБЕРИ ПЛОЩАДКУ</div><select class="field" id="courtSelect"></select><div class="field-label">КАКОЙ ФОРМАТ?</div><div class="row" id="formatRow"><button class="selected">Просто бросаю</button><button>3×3</button><button>5×5</button></div><button class="submit" id="submitCheckin">Я на площадке · отметиться</button><button class="leave-court" id="leaveCourtBtn" hidden>Я ушёл с площадки</button></section></div>
+  <div class="overlay" id="detailModal"><section class="sheet"><div class="handle"></div><button class="close" data-close>×</button><div class="eyebrow">ПЛОЩАДКА РЯДОМ</div><h3 id="detailName">Площадка</h3><p id="detailAddress"></p><div class="detail-meta"><div class="meta-box"><b id="detailPlayers">—</b><small>игроков сейчас</small></div><div class="meta-box"><b id="detailDistance">—</b><small>от вас</small></div><div class="meta-box"><b id="detailSurface">Открытая</b><small>покрытие и условия</small></div><div class="meta-box"><b id="detailUpdated">сейчас</b><small>последняя отметка</small></div></div><div class="court-presence"><h4>Кто на площадке</h4><div id="courtPlayers"></div></div><div class="court-subscription"><button id="courtSubscribe" aria-pressed="false">Звать меня, когда нужны игроки</button><p id="subscriptionHelp"></p></div><div class="detail-actions"><button id="detailJoin">Отметиться здесь</button><button class="secondary" id="detailFavorite">♡ В избранное</button></div></section></div>
   <div class="overlay" id="gameModal"><section class="sheet"><div class="handle"></div><button class="close" data-game-close>×</button><h3>Собрать игру</h3><p>Укажи детали встречи — другие игроки смогут присоединиться.</p><div class="field-label">ПЛОЩАДКА</div><select class="field" id="gameCourt"></select><div class="field-label">КОГДА ИГРАЕМ?</div><input class="field" id="gameTime" type="datetime-local"><div class="field-label">ФОРМАТ</div><div class="row" id="gameFormat"><button class="selected">3×3</button><button>5×5</button><button>Броски</button></div><div class="field-label">МАКСИМУМ ИГРОКОВ</div><select class="field" id="gameCapacity"><option>4</option><option selected>6</option><option>10</option><option>12</option></select><button class="submit" id="publishGame">Опубликовать игру</button></section></div>
   <div class="overlay" id="playerModal"><section class="sheet"><div class="handle"></div><button class="close" id="closePlayerModal">×</button><div class="eyebrow">ПРОФИЛЬ ИГРОКА</div><h3 id="publicProfileName">Игрок COURT</h3><div class="public-profile-meta" id="publicProfileMeta"></div><div class="player-action-row"><button class="player-action primary" id="reportPlayerMessage">Пожаловаться</button><button class="player-action" id="blockPlayer">Заблокировать</button></div></section></div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
@@ -304,20 +312,19 @@ svg.ui-icon { width: 21px; height: 21px; flex: 0 0 auto; fill: none; stroke: cur
       {id:'amurskaya',name:'Площадка Амурская × Поповича',short:'Амурская × Поповича',address:'Перекрёсток Амурской и Поповича · Courts of the World',query:'Амурская улица и улица Поповича, Южно-Сахалинск',lat:46.9517,lng:142.7318,verified:true,count:0,avatars:[],status:'ПЛОЩАДКА',format:'Открытая площадка из каталога Courts of the World',online:false,surface:'Уличная площадка',saved:false}
     ];
     const telegramApp=window.Telegram?.WebApp||null;const telegramInitData=telegramApp?.initData||'';if(telegramApp){telegramApp.ready();telegramApp.expand()}
-    let activeFilter='all', checkedIn=JSON.parse(localStorage.getItem('court-checkin')||'null'), selectedFormat='Просто бросаю', selectedCourtId='gorky', currentTab='map', selectedGameFormat='3×3';
+    let activeFilter='all', checkedIn=telegramInitData?null:JSON.parse(localStorage.getItem('court-checkin')||'null'), selectedFormat='Просто бросаю', selectedCourtId='gorky', currentTab='map', selectedGameFormat='3×3';
     document.getElementById('courtSelect').innerHTML=courts.map(c=>`<option value="${c.id}">${c.name}</option>`).join('');
     document.getElementById('gameCourt').innerHTML=courts.map(c=>`<option value="${c.id}">${c.name}</option>`).join('');
     let playerId=String(telegramApp?.initDataUnsafe?.user?.id||localStorage.getItem('court-player-id')||('player-'+Math.random().toString(36).slice(2)));if(!telegramApp?.initDataUnsafe?.user?.id)localStorage.setItem('court-player-id',playerId);
     let games=JSON.parse(localStorage.getItem('court-games')||'[]');
     let sharedGamesError=false,gamesRefreshTimer=null,chatRefreshTimer=null,notificationEnabled=false,chatLoading=false,activityStats=null;
     async function gamesApi(path,method='GET',body){const response=await fetch(path,{method,headers:{'Content-Type':'application/json','X-Telegram-Init-Data':telegramInitData},body:body?JSON.stringify(body):undefined});const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.error||`Ошибка сервера (${response.status})`);return data}
-    async function loadSharedGames(){if(!telegramInitData)return;try{const data=await gamesApi('/api/games');playerId=String(data.user.id);games=data.games;activityStats=data.activityStats||null;sharedGamesError=false;document.getElementById('gamesNote').textContent='Игры и участники синхронизируются через Telegram.';renderGames();if(currentTab==='profile')renderProfile();const invitedId=new URLSearchParams(location.search).get('game');if(invitedId&&currentTab==='games'){const target=[...document.querySelectorAll('[data-game]')].find(button=>button.dataset.game===invitedId);if(target){target.closest('.game-card')?.scrollIntoView({behavior:'smooth',block:'center'});toast('Тебя пригласили в эту игру')}}}catch(error){sharedGamesError=true;games=[];document.getElementById('gamesNote').textContent='Не удалось подключиться к общему списку игр. Проверьте запуск сервера и настройки бота.';renderGames();console.error('COURT shared games:',error)}}
     function stopChatRefresh(){if(chatRefreshTimer){clearInterval(chatRefreshTimer);chatRefreshTimer=null}}
     async function loadNotificationPreference(){if(!telegramInitData)return;try{const data=await gamesApi('/api/notifications');notificationEnabled=data.enabled;updateNotificationButton()}catch(error){console.warn('COURT notification settings:',error)}}
     function updateNotificationButton(){const button=document.getElementById('notificationsToggle');if(button){button.textContent=notificationEnabled?'Выключить напоминания':'Включить';button.setAttribute('aria-pressed',String(notificationEnabled))}}
     async function toggleNotifications(){if(!telegramInitData){toast('Открой приложение через Telegram');return}try{if(notificationEnabled){const data=await gamesApi('/api/notifications','POST',{enabled:false});notificationEnabled=data.enabled;updateNotificationButton();toast('Напоминания выключены');return}const user=telegramApp?.initDataUnsafe?.user||{};let allowed=Boolean(user.allows_write_to_pm);if(!allowed){if(!telegramApp?.requestWriteAccess){toast('Обнови Telegram, чтобы включить напоминания');return}allowed=await new Promise(resolve=>telegramApp.requestWriteAccess(resolve))}if(!allowed){toast('Без разрешения Telegram бот не сможет присылать напоминания');return}await gamesApi('/api/notifications','POST',{enabled:true});notificationEnabled=true;updateNotificationButton();toast('Напоминания включены')}catch(error){toast(error.message)}}
     function escapeChat(value){return String(value).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]))}
-    async function loadChat(){if(!telegramInitData||chatLoading||currentTab!=='chat')return;chatLoading=true;try{const data=await gamesApi('/api/chat');const holder=document.getElementById('chatMessages'),nearBottom=holder.scrollHeight-holder.scrollTop-holder.clientHeight<50;holder.innerHTML=data.messages.length?data.messages.map(m=>`<article class="chat-message ${m.userId===playerId?'mine':''}"><button class="chat-author" data-player="${escapeChat(m.userId)}" data-player-name="${escapeChat(m.name||'Игрок')}" data-message="${escapeChat(m.id)}">${escapeChat(m.name||'Игрок')}</button><div class="chat-text">${escapeChat(m.text)}</div><div class="chat-time">${new Date(m.createdAt).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'})}</div></article>`).join(''):'<div class="chat-status">Пока тихо. Поздоровайся с игроками 🏀</div>';holder.querySelectorAll('[data-player]').forEach(button=>button.onclick=()=>showPlayerProfile(button.dataset.player,button.dataset.message,button.dataset.playerName));if(nearBottom)holder.scrollTop=holder.scrollHeight;document.getElementById('chatStatus').textContent='Общий чат · обновляется автоматически'}catch(error){document.getElementById('chatStatus').textContent='Чат пока недоступен. Проверь подключение сервера.'}finally{chatLoading=false}}
+    async function loadChat(){if(!telegramInitData||chatLoading||document.hidden||currentTab!=='chat')return;chatLoading=true;try{const data=await gamesApi('/api/chat');const holder=document.getElementById('chatMessages'),nearBottom=holder.scrollHeight-holder.scrollTop-holder.clientHeight<50;holder.innerHTML=data.messages.length?data.messages.map(m=>`<article class="chat-message ${m.userId===playerId?'mine':''}"><button class="chat-author" data-player="${escapeChat(m.userId)}" data-player-name="${escapeChat(m.name||'Игрок')}" data-message="${escapeChat(m.id)}">${escapeChat(m.name||'Игрок')}</button><div class="chat-text">${escapeChat(m.text)}</div><div class="chat-time">${new Date(m.createdAt).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'})}</div></article>`).join(''):'<div class="chat-status">Пока тихо. Поздоровайся с игроками 🏀</div>';holder.querySelectorAll('[data-player]').forEach(button=>button.onclick=()=>showPlayerProfile(button.dataset.player,button.dataset.message,button.dataset.playerName));if(nearBottom)holder.scrollTop=holder.scrollHeight;document.getElementById('chatStatus').textContent='Общий чат · обновляется автоматически'}catch(error){document.getElementById('chatStatus').textContent='Чат пока недоступен. Проверь подключение сервера.'}finally{chatLoading=false}}
     let activePlayerProfile=null;
     async function showPlayerProfile(userId,messageId,name){if(!/^\d{1,16}$/.test(userId)||userId===playerId)return;activePlayerProfile={userId,messageId};const title=document.getElementById('publicProfileName'),meta=document.getElementById('publicProfileMeta');title.textContent=name||'Игрок COURT';meta.textContent='Загружаем профиль…';document.getElementById('playerModal').classList.add('show');document.getElementById('reportPlayerMessage').hidden=!messageId;try{const [result,blockData]=await Promise.all([gamesApi(`/api/profiles/${encodeURIComponent(userId)}`),gamesApi('/api/blocks')]);const p=result.profile||{},court=courts.find(item=>item.id===p.homeCourt);title.textContent=p.nickname||name||`Игрок ${userId.slice(-4)}`;meta.textContent=`${p.position||'Позиция не указана'} · ${p.level||'Уровень не указан'}${court?` · Любимая площадка: ${court.short}`:''}`;let blocked=blockData.users.includes(userId);const blockButton=document.getElementById('blockPlayer');blockButton.textContent=blocked?'Разблокировать':'Заблокировать';blockButton.onclick=async()=>{try{const result=await gamesApi('/api/blocks','POST',{userId,blocked:!blocked});blocked=result.users.includes(userId);blockButton.textContent=blocked?'Разблокировать':'Заблокировать';toast(blocked?'Игрок скрыт в твоём чате':'Игрок разблокирован');await loadChat()}catch(error){toast(error.message)}};document.getElementById('reportPlayerMessage').onclick=async()=>{if(!messageId)return;try{const report=await gamesApi(`/api/chat/${encodeURIComponent(messageId)}/report`,'POST',{});toast(report.hidden?'Жалоба принята, сообщение скрыто':'Жалоба отправлена');document.getElementById('playerModal').classList.remove('show');await loadChat()}catch(error){toast(error.message)}}}catch(error){meta.textContent='Не удалось загрузить профиль. Попробуй ещё раз позже.'}}
     async function sendChatMessage(event){event.preventDefault();const input=document.getElementById('chatInput'),text=input.value.trim();if(!text)return;if(!telegramInitData){toast('Открой чат через Telegram');return}const button=document.querySelector('#chatForm .chat-send');button.disabled=true;try{await gamesApi('/api/chat','POST',{text});input.value='';await loadChat()}catch(error){toast(error.message)}finally{button.disabled=false;input.focus()}}
@@ -350,18 +357,16 @@ svg.ui-icon { width: 21px; height: 21px; flex: 0 0 auto; fill: none; stroke: cur
       document.getElementById('profileCancel').onclick=()=>document.getElementById('profileEditor').classList.remove('open');
       document.getElementById('profileSave').onclick=async()=>{profilePrefs={nickname:nickname.value.trim().slice(0,32),position:document.getElementById('profilePosition').value,level:document.getElementById('profileLevel').value,homeCourt:document.getElementById('profileHomeCourt').value};localStorage.setItem('court-profile',JSON.stringify(profilePrefs));if(telegramInitData){try{const data=await gamesApi('/api/profile','POST',profilePrefs);profilePrefs=data.profile;localStorage.setItem('court-profile',JSON.stringify(profilePrefs));toast('Общий профиль сохранён')}catch(error){toast(error.message)}}else toast('Профиль сохранён на этом устройстве');renderProfile()};
       panel.querySelectorAll('[data-profile-court]').forEach(btn=>btn.onclick=()=>showCourt(btn.dataset.profileCourt));
-      document.getElementById('profileCheckin').onclick=()=>{if(active){openMap();showCourt(active.id)}else document.getElementById('checkinModal').classList.add('show')};renderTeams();
+      document.getElementById('profileCheckin').onclick=()=>{if(active){openMap();showCourt(active.id)}else openCheckin()};renderTeams();
     }
-    function openProfile(){setNavigation('profile');stopChatRefresh();currentTab='profile';document.querySelector('.app').classList.remove('games-mode','chat-mode');document.querySelector('.app').classList.add('profile-mode');document.querySelector('.filters').style.display='none';renderProfile();loadTeams();if(telegramInitData){loadSharedGames();gamesApi('/api/profile').then(data=>{if(data.profile){profilePrefs=data.profile;localStorage.setItem('court-profile',JSON.stringify(profilePrefs));renderProfile()}loadTeams()}).catch(error=>console.warn('COURT profile:',error))}}
+    function openProfile(){loadActivity();setNavigation('profile');stopChatRefresh();currentTab='profile';document.querySelector('.app').classList.remove('games-mode','chat-mode');document.querySelector('.app').classList.add('profile-mode');document.querySelector('.filters').style.display='none';renderProfile();loadTeams();if(telegramInitData){loadSharedGames();gamesApi('/api/profile').then(data=>{if(data.profile){profilePrefs=data.profile;localStorage.setItem('court-profile',JSON.stringify(profilePrefs));renderProfile()}loadTeams()}).catch(error=>console.warn('COURT profile:',error))}}
     function showCreateGame(){const input=document.getElementById('gameTime'),now=new Date(Date.now()+60*60*1000);now.setMinutes(Math.ceil(now.getMinutes()/15)*15,0,0);const toLocalValue=d=>new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16);input.min=toLocalValue(new Date(Date.now()+5*60*1000));input.value=toLocalValue(now);document.getElementById('gameModal').classList.add('show')}
     function toast(msg){const t=document.getElementById('toast');t.textContent=msg;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),2300)}
-    function showCourt(id){const c=courts.find(x=>x.id===id);if(!c)return;selectedCourtId=id;document.getElementById('detailName').textContent=c.name;document.getElementById('detailAddress').textContent=c.address;document.getElementById('detailPlayers').textContent=c.count;document.getElementById('detailDistance').textContent=c.distance||'по адресу';document.getElementById('detailSurface').textContent=c.surface;document.getElementById('detailUpdated').textContent=checkedIn?.courtId===id?new Date(checkedIn.time).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}):'Нет отметок';document.getElementById('detailFavorite').textContent=c.saved?'♥ В избранном':'♡ В избранное';document.getElementById('detailModal').classList.add('show')}
     function toggleFavorite(id){const c=courts.find(x=>x.id===id);c.saved=!c.saved;localStorage.setItem('court-favorites',JSON.stringify(courts.filter(x=>x.saved).map(x=>x.id)));render();if(selectedCourtId===id)document.getElementById('detailFavorite').textContent=c.saved?'♥ В избранном':'♡ В избранное';toast(c.saved?'Площадка добавлена в избранное':'Удалено из избранного')}
     document.getElementById('checkinBtn').onclick=()=>document.getElementById('checkinModal').classList.add('show');
     document.querySelector('[data-close]').onclick=()=>document.getElementById('checkinModal').classList.remove('show');
     document.getElementById('checkinModal').onclick=e=>{if(e.target.id==='checkinModal')e.currentTarget.classList.remove('show')};
     document.querySelectorAll('#formatRow button').forEach(b=>b.onclick=()=>{document.querySelector('#formatRow .selected').classList.remove('selected');b.classList.add('selected');selectedFormat=b.textContent.replace(/^🏀\s*/, '')});
-    function checkIn(id){const c=courts.find(x=>x.id===id);if(checkedIn){toast('Вы уже отметились на площадке');return}c.count++;c.avatars.unshift('Я');c.online=true;c.status='ИГРАЮ';c.format=selectedFormat+' · открытый набор';checkedIn={courtId:id,time:Date.now()};localStorage.setItem('court-checkin',JSON.stringify(checkedIn));document.getElementById('checkinBtn').textContent='Я на корте ✓';render();toast(`Отметка на «${c.short}» добавлена!`)}
     document.getElementById('submitCheckin').onclick=()=>{checkIn(document.getElementById('courtSelect').value);document.getElementById('checkinModal').classList.remove('show')};
     document.getElementById('detailJoin').onclick=()=>{document.getElementById('detailModal').classList.remove('show');document.getElementById('courtSelect').value=selectedCourtId;document.getElementById('checkinModal').classList.add('show')};
     document.getElementById('detailFavorite').onclick=()=>toggleFavorite(selectedCourtId);
@@ -369,7 +374,7 @@ svg.ui-icon { width: 21px; height: 21px; flex: 0 0 auto; fill: none; stroke: cur
     document.getElementById('detailModal').onclick=e=>{if(e.target.id==='detailModal')e.currentTarget.classList.remove('show')};
     document.getElementById('locationBtn').onclick=()=>toast('Сейчас в COURT — площадки Южно-Сахалинска');
     document.getElementById('notificationsToggle').onclick=toggleNotifications;document.getElementById('chatForm').addEventListener('submit',sendChatMessage);document.getElementById('closePlayerModal').onclick=()=>document.getElementById('playerModal').classList.remove('show');document.getElementById('playerModal').onclick=e=>{if(e.target.id==='playerModal')e.currentTarget.classList.remove('show')};
-    document.getElementById('createGameBtn').onclick=showCreateGame;document.querySelectorAll('[data-game-close]').forEach(b=>b.onclick=()=>document.getElementById('gameModal').classList.remove('show'));document.getElementById('gameModal').onclick=e=>{if(e.target.id==='gameModal')e.currentTarget.classList.remove('show')};document.querySelectorAll('#gameFormat button').forEach(b=>b.onclick=()=>{document.querySelector('#gameFormat .selected').classList.remove('selected');b.classList.add('selected');selectedGameFormat=b.textContent.trim()});document.getElementById('publishGame').onclick=async()=>{const time=new Date(document.getElementById('gameTime').value).getTime();if(!Number.isFinite(time)||time<=Date.now()){toast('Выбери время в будущем');return}const game={courtId:document.getElementById('gameCourt').value,time,format:selectedGameFormat,capacity:Number(document.getElementById('gameCapacity').value)};if(telegramInitData){try{await gamesApi('/api/games','POST',game);await loadSharedGames();document.getElementById('gameModal').classList.remove('show');toast('Игра опубликована для всех игроков')}catch(error){toast(error.message)}}else{games.push({...game,id:'game-'+Date.now(),players:[playerId]});saveGames();document.getElementById('gameModal').classList.remove('show');toast('Игра сохранена в предпросмотре')}};
+    document.getElementById('createGameBtn').onclick=showCreateGame;document.querySelectorAll('[data-game-close]').forEach(b=>b.onclick=()=>document.getElementById('gameModal').classList.remove('show'));document.getElementById('gameModal').onclick=e=>{if(e.target.id==='gameModal')e.currentTarget.classList.remove('show')};document.querySelectorAll('#gameFormat button').forEach(b=>b.onclick=()=>{document.querySelector('#gameFormat .selected').classList.remove('selected');b.classList.add('selected');selectedGameFormat=b.textContent.trim()});document.getElementById('publishGame').onclick=async()=>{const time=new Date(document.getElementById('gameTime').value).getTime();if(!Number.isFinite(time)||time<=Date.now()){toast('Выбери время в будущем');return}const game={courtId:document.getElementById('gameCourt').value,time,format:selectedGameFormat,capacity:Number(document.getElementById('gameCapacity').value)};if(telegramInitData){try{await gamesApi('/api/games','POST',game);await loadSharedGames();document.getElementById('gameModal').classList.remove('show');toast('Игра опубликована для всех игроков')}catch(error){toast(error.message)}}else{games.push({...game,id:'game-'+Date.now(),players:[playerId],createdBy:playerId});saveGames();document.getElementById('gameModal').classList.remove('show');toast('Игра сохранена в предпросмотре')}};
     const YANDEX_MAPS_API_KEY='f51de5b3-fe3f-4f5d-b6d8-ed7669942cd7';let map=null,mapLoading=false;const mapObjects={};
     function updateMapMarkers(){if(!map||!window.ymaps)return;courts.forEach((c,index)=>{if(mapObjects[c.id])return;const mark=new ymaps.Placemark([c.lat,c.lng],{iconContent:String(index+1).padStart(2,'0'),iconCaption:c.short,balloonContent:`<div class="court-balloon"><b>${c.name}</b><br>${c.verified?'Адрес площадки или территории указан в источнике':'Точное место требует проверки'}<br><small>${c.address}<br>${c.surface}</small><br>${c.count?c.count+' игроков сейчас':'Сейчас игроков не отмечено'}</div>`},{preset:'islands#circleIcon',iconColor:'#ff7145',openBalloonOnClick:false});mark.events.add('click',()=>showCourt(c.id));mapObjects[c.id]=mark;map.geoObjects.add(mark);visibleMarkerIds.add(c.id)});const bounds=Object.values(mapObjects).map(m=>m.geometry.getCoordinates());if(bounds.length)map.setBounds(ymaps.util.bounds.fromPoints(bounds),{checkZoomRange:true,zoomMargin:45});syncMapPins(getVisibleCourts())}
     async function startOnboarding(){
@@ -461,16 +466,18 @@ svg.ui-icon { width: 21px; height: 21px; flex: 0 0 auto; fill: none; stroke: cur
       for(const [id,marker] of Object.entries(mapObjects)){if(ids.has(id)&&!visibleMarkerIds.has(id)){map.geoObjects.add(marker);visibleMarkerIds.add(id)}else if(!ids.has(id)&&visibleMarkerIds.has(id)){map.geoObjects.remove(marker);visibleMarkerIds.delete(id)}}
     }
     function render(){
+      updatePresence();syncPresenceControls();
       const shown=getVisibleCourts(),query=document.getElementById('courtSearch').value.trim();syncMapPins(shown);
       document.getElementById('activeCount').textContent=String(shown.length).padStart(2,'0');
       document.getElementById('savedCount').textContent=courts.filter(c=>c.saved).length;
       document.getElementById('heroCourtCount').textContent=String(courts.length).padStart(2,'0');
       document.getElementById('directorySummary').textContent=query?`Результатов поиска: ${shown.length}`:currentTab==='saved'?'Твои площадки всегда под рукой':`${courts.length} площадок · Южно-Сахалинск`;
+      if(!shown.length&&activeFilter==='active'&&telegramInitData&&(!presenceReady||presenceError)){list.innerHTML='<div class="empty"><b>Статус пока недоступен</b><p>Обнови отметки или выбери все площадки.</p><button class="btn btn-outline" id="retryActivity">Обновить статус</button></div>';document.getElementById('retryActivity').onclick=loadActivity;return}
       if(!shown.length){const title=query?'Такой площадки пока нет':currentTab==='saved'?'Сохрани свой корт':activeFilter==='near'?'Рядом пока пусто':'Будешь первым?';const description=query?'Попробуй другое название или адрес.':currentTab==='saved'?'Нажми на сердечко у площадки — она появится здесь.':activeFilter==='near'?'В радиусе 2 км нет площадок из нашего каталога.':'Сейчас нет отметок об игре. Выбери площадку и выходи играть.';
         list.innerHTML=`<div class="empty">${uiIcon(query?'search':currentTab==='saved'?'heart':'ball')}<b>${title}</b><p>${description}</p><button class="btn btn-outline" id="resetCourtSearch">Все площадки ${uiIcon('arrow-right')}</button></div>`;
         document.getElementById('resetCourtSearch').onclick=()=>openMap();return;
       }
-      list.innerHTML=shown.map((c,index)=>{const number=String(courts.indexOf(c)+1).padStart(2,'0');return `<article class="card" style="--order:${Math.min(index,5)}" data-id="${c.id}"><div class="card-head"><button class="court-open" data-open-court="${c.id}" aria-label="Открыть: ${escapeChat(c.name)}"><span class="court-number">${number}</span><span class="court-info"><strong>${escapeChat(c.short)}</strong><span class="address">${escapeChat(c.address)}${c.distance?' · '+escapeChat(c.distance):''}</span></span></button><button class="favorite ${c.saved?'saved':''}" data-fav="${c.id}" aria-label="${c.saved?'Убрать из':'Добавить в'} избранное: ${escapeChat(c.short)}" aria-pressed="${c.saved}">${uiIcon('heart')}</button></div><div class="card-bottom"><span class="court-activity ${c.online?'active':''}"><span class="activity-dot"></span>${c.count?c.count+' игроков на площадке':'Пока без отметок'}</span><button class="court-on-map" data-map-court="${c.id}">На карте ${uiIcon('arrow-up-right')}</button></div></article>`}).join('');
+      list.innerHTML=shown.map((c,index)=>{const number=String(courts.indexOf(c)+1).padStart(2,'0');return `<article class="card" style="--order:${Math.min(index,5)}" data-id="${c.id}"><div class="card-head"><button class="court-open" data-open-court="${c.id}" aria-label="Открыть: ${escapeChat(c.name)}"><span class="court-number">${number}</span><span class="court-info"><strong>${escapeChat(c.short)}</strong><span class="address">${escapeChat(c.address)}${c.distance?' · '+escapeChat(c.distance):''}</span></span></button><button class="favorite ${c.saved?'saved':''}" data-fav="${c.id}" aria-label="${c.saved?'Убрать из':'Добавить в'} избранное: ${escapeChat(c.short)}" aria-pressed="${c.saved}">${uiIcon('heart')}</button></div><div class="card-bottom"><span class="court-activity ${c.online&&!presenceError?'active':''}"><span class="activity-dot"></span>${telegramInitData&&(!presenceReady||presenceError)?(presenceError?'Статус недоступен':'Загружаем статус…'):c.count?c.count+' игроков на площадке':'Пока без отметок'}</span><button class="court-on-map" data-map-court="${c.id}">На карте ${uiIcon('arrow-up-right')}</button></div></article>`}).join('');
       list.querySelectorAll('[data-open-court]').forEach(button=>button.onclick=()=>showCourt(button.dataset.openCourt));
       list.querySelectorAll('[data-fav]').forEach(button=>button.onclick=()=>{const id=button.dataset.fav;toggleFavorite(id);list.querySelector(`[data-fav="${id}"]`)?.focus({preventScroll:true})});
       list.querySelectorAll('[data-map-court]').forEach(button=>button.onclick=()=>focusCourtOnMap(button.dataset.mapCourt));
@@ -512,10 +519,11 @@ svg.ui-icon { width: 21px; height: 21px; flex: 0 0 auto; fill: none; stroke: cur
       holder.innerHTML=upcoming.map(g=>{
         const c=courts.find(x=>x.id===g.courtId),joined=g.players.includes(playerId),full=g.players.length>=g.capacity,date=new Date(g.time);
         const time=date.toLocaleString('ru-RU',{weekday:'long',hour:'2-digit',minute:'2-digit'}),month=date.toLocaleString('ru-RU',{month:'short'}).replace('.','');
-        return `<article class="game-card"><div class="game-card-top"><div class="game-date"><b>${date.getDate()}</b><span>${month}</span></div><div class="game-card-title"><h3>${escapeChat(c?c.short:'Площадка')}</h3><span class="game-time">${time}</span></div><span class="format-pill">${escapeChat(g.format)}</span></div><div class="game-address">${escapeChat(c?c.address:'')}</div><div class="game-roster" aria-hidden="true">${Array.from({length:Math.min(g.capacity,12)},(_,i)=>`<span class="roster-slot ${i<g.players.length?'filled':''}"></span>`).join('')}</div><div class="game-bottom"><div class="game-people"><b>${g.players.length} из ${g.capacity}</b> игроков<br>${full?'Все места заняты':'Можно присоединиться'}</div><div class="game-actions"><button class="game-share" data-share-game="${escapeChat(g.id)}" aria-label="Поделиться игрой">${uiIcon('share')}</button><button class="game-join ${joined?'joined':''}" data-game="${escapeChat(g.id)}" ${full&&!joined?'disabled':''}>${joined?'Я не пойду':full?'Мест нет':'Я в игре'}</button></div></div></article>`;
+        return `<article class="game-card"><div class="game-card-top"><div class="game-date"><b>${date.getDate()}</b><span>${month}</span></div><div class="game-card-title"><h3>${escapeChat(c?c.short:'Площадка')}</h3><span class="game-time">${time}</span></div><span class="format-pill">${escapeChat(g.format)}</span></div><div class="game-address">${escapeChat(c?c.address:'')}</div><div class="game-roster" aria-hidden="true">${Array.from({length:Math.min(g.capacity,12)},(_,i)=>`<span class="roster-slot ${i<g.players.length?'filled':''}"></span>`).join('')}</div><div class="game-bottom"><div class="game-people"><b>${g.players.length} из ${g.capacity}</b> игроков<br>${full?'Все места заняты':'Можно присоединиться'}</div><div class="game-actions"><button class="game-share" data-share-game="${escapeChat(g.id)}" aria-label="Поделиться игрой">${uiIcon('share')}</button><button class="game-join ${joined?'joined':''}" data-game="${escapeChat(g.id)}" ${full&&!joined?'disabled':''}>${joined?'Я не пойду':full?'Мест нет':'Я в игре'}</button></div></div>${recruitmentControls(g)}</article>`;
       }).join('');
       holder.querySelectorAll('[data-game]').forEach(button=>button.onclick=()=>toggleJoin(button.dataset.game));
       holder.querySelectorAll('[data-share-game]').forEach(button=>button.onclick=()=>shareGame(button.dataset.shareGame));
+      holder.querySelectorAll('[data-recruit]').forEach(button=>button.onclick=()=>toggleRecruitment(button.dataset.recruit,button));
     }
     function openMap(saved=false){
       stopChatRefresh();currentTab=saved?'saved':'map';setNavigation(currentTab);
@@ -525,7 +533,7 @@ svg.ui-icon { width: 21px; height: 21px; flex: 0 0 auto; fill: none; stroke: cur
       document.querySelector('.filters').style.display=saved?'none':'flex';
       activeFilter='all';document.getElementById('courtSearch').value='';
       document.querySelectorAll('.chip').forEach(button=>{const active=button.dataset.filter==='all';button.classList.toggle('active',active);button.setAttribute('aria-pressed',String(active))});
-      render();setCourtView(saved?'list':'map');initMap();
+      render();setCourtView(saved?'list':'map');initMap();loadActivity();
     }
     function showMapError(){
       mapLoading=false;document.getElementById('realMap').innerHTML=`<div class="map-state">${uiIcon('map')}<strong>Карта не загрузилась</strong><span>Площадки доступны в списке. Можно попробовать загрузить карту ещё раз.</span><button id="retryMap">Попробовать снова</button><button id="errorShowList">Открыть список</button></div>`;
@@ -561,8 +569,154 @@ svg.ui-icon { width: 21px; height: 21px; flex: 0 0 auto; fill: none; stroke: cur
       syncModal();
     }
 
-    if(checkedIn){const court=courts.find(c=>c.id===checkedIn.courtId);if(court){court.count=1;court.online=true;court.avatars=['Я'];document.getElementById('checkinBtn').textContent='Ты на корте ✓'}}
-    setupRedesign();
+    let presenceSnapshot=null,presenceReady=!telegramInitData,presenceError=false,presenceLoading=false,presenceVersion=0,presenceClockOffset=0;
+    let checkinBusy=false,communityTimer=null,subscribedCourts=new Set(),subscriptionsReady=false,subscriptionsLoading=false,subscriptionBusy=false;
+    let sharedGamesLoading=false,highlightedInvitation=null;
+    const presenceNow=()=>Date.now()+presenceClockOffset;
+    function updatePresence(){
+      if(!telegramInitData&&checkedIn&&Date.now()-checkedIn.time>=7200000){checkedIn=null;localStorage.removeItem('court-checkin')}
+      if(telegramInitData&&checkedIn?.expiresAt<=presenceNow())checkedIn=null;
+      for(const court of courts){
+        const source=telegramInitData?(presenceSnapshot?.courts.find(row=>row.courtId===court.id)?.players||[]):checkedIn?.courtId===court.id?[{userId:playerId,name:profilePrefs.nickname||'Ты',format:checkedIn.format||'Просто бросаю',updatedAt:checkedIn.time,expiresAt:checkedIn.time+7200000}]:[];
+        court.livePlayers=source.filter(player=>player.expiresAt>presenceNow());court.count=court.livePlayers.length;court.online=court.count>0;court.lastSeenAt=court.count?Math.max(...court.livePlayers.map(player=>player.updatedAt)):null;
+      }
+    }
+    function syncPresenceControls(){
+      const court=checkedIn?courts.find(c=>c.id===checkedIn.courtId):null;
+      document.getElementById('checkinBtn').textContent=court?'Моя отметка · '+court.short:'Я здесь, играем';
+      const status=document.getElementById('activityStatus');
+      status.textContent=!telegramInitData?'Общие отметки доступны в Telegram':presenceError?'Статус площадок не обновлён. Проверь соединение.':!presenceReady?'Загружаем отметки игроков…':'Обновлено в '+new Date(presenceSnapshot.serverTime).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'})+' · отметки действуют 2 часа';
+      status.classList.toggle('activity-error',presenceError);
+      document.getElementById('currentCheckinStatus').textContent=court?'Сейчас ты на площадке «'+court.short+'». Можно продлить отметку или уйти.':'Одна отметка — одна площадка. Через 2 часа она исчезнет автоматически.';
+      document.getElementById('leaveCourtBtn').hidden=!court;
+      const same=court&&document.getElementById('courtSelect').value===court.id;
+      document.getElementById('submitCheckin').textContent=checkinBusy?'Сохраняем…':same?'Продлить отметку на 2 часа':'Я на площадке · отметиться';
+      document.getElementById('submitCheckin').disabled=checkinBusy;document.getElementById('leaveCourtBtn').disabled=checkinBusy;
+    }
+    function applyActivity(data){
+      presenceSnapshot=data;presenceClockOffset=data.serverTime-Date.now();presenceReady=true;presenceError=false;
+      checkedIn=data.mine?{...data.mine,time:data.mine.updatedAt}:null;updatePresence();render();
+      if(document.getElementById('detailModal').classList.contains('show'))refreshCourtDetail();
+      if(currentTab==='profile'&&!document.getElementById('profileEditor')?.classList.contains('open'))renderProfile();
+    }
+    async function loadActivity(){
+      if(!telegramInitData||presenceLoading||checkinBusy||document.hidden)return;
+      presenceLoading=true;const version=presenceVersion;
+      try{const data=await gamesApi('/api/activity');if(version===presenceVersion)applyActivity(data)}
+      catch(error){if(version===presenceVersion){presenceError=true;render();if(document.getElementById('detailModal').classList.contains('show'))refreshCourtDetail()}}
+      finally{presenceLoading=false}
+    }
+    function openCheckin(courtId){
+      document.getElementById('courtSelect').value=courtId||checkedIn?.courtId||selectedCourtId;
+      selectedFormat=checkedIn?.format||'Просто бросаю';
+      document.querySelectorAll('#formatRow button').forEach(button=>button.classList.toggle('selected',button.textContent.trim()===selectedFormat));
+      updatePresence();syncPresenceControls();document.getElementById('checkinModal').classList.add('show');
+    }
+    async function checkIn(id){
+      if(checkinBusy)return false;checkinBusy=true;presenceVersion++;syncPresenceControls();
+      try{
+        if(telegramInitData)applyActivity(await gamesApi('/api/checkin','POST',{courtId:id,format:selectedFormat}));
+        else{checkedIn={courtId:id,time:Date.now(),format:selectedFormat};localStorage.setItem('court-checkin',JSON.stringify(checkedIn));updatePresence();render()}
+        toast(telegramInitData?'Отметка видна другим игрокам':'Отметка сохранена только в этом браузере');return true;
+      }catch(error){toast(error.message);return false}
+      finally{checkinBusy=false;syncPresenceControls()}
+    }
+    async function leaveCourt(){
+      if(checkinBusy)return;checkinBusy=true;presenceVersion++;syncPresenceControls();
+      try{
+        if(telegramInitData)applyActivity(await gamesApi('/api/checkin','DELETE'));
+        else{checkedIn=null;localStorage.removeItem('court-checkin');updatePresence();render()}
+        document.getElementById('checkinModal').classList.remove('show');toast('Отметка снята. До следующей игры!');
+      }catch(error){toast(error.message)}finally{checkinBusy=false;syncPresenceControls()}
+    }
+    function refreshCourtDetail(){
+      const c=courts.find(item=>item.id===selectedCourtId);if(!c)return;
+      document.getElementById('detailName').textContent=c.name;document.getElementById('detailAddress').textContent=c.address;
+      const unavailable=telegramInitData&&(!presenceReady||presenceError);
+      document.getElementById('detailPlayers').textContent=unavailable?'—':c.count;
+      document.getElementById('detailDistance').textContent=c.distance||'Не определено';document.getElementById('detailSurface').textContent=c.surface;
+      document.getElementById('detailUpdated').textContent=unavailable?'Нет свежих данных':c.lastSeenAt?new Date(c.lastSeenAt).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}):'Нет отметок';
+      document.getElementById('detailFavorite').textContent=c.saved?'♥ В избранном':'♡ В избранное';
+      document.getElementById('detailJoin').textContent=checkedIn?.courtId===c.id?'Управлять моей отметкой':'Отметиться здесь';
+      const holder=document.getElementById('courtPlayers');
+      const markup=unavailable?'<p class="profile-empty">Не удалось получить свежий статус площадки.</p>':c.livePlayers?.length?c.livePlayers.map(player=>`<div class="presence-player"><span class="presence-avatar">${escapeChat(player.name.slice(0,1).toUpperCase())}</span><div>${player.userId===playerId?'<strong>Ты</strong>':`<button class="presence-name" data-live-player="${escapeChat(player.userId)}" data-live-name="${escapeChat(player.name)}">${escapeChat(player.name)}</button>`}<small>${escapeChat(player.format)} · до ${new Date(player.expiresAt).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'})}</small></div></div>`).join(''):'<p class="profile-empty">Сейчас нет отметок. Будешь первым?</p>';
+      if(holder.innerHTML!==markup){holder.innerHTML=markup;holder.querySelectorAll('[data-live-player]').forEach(button=>button.onclick=()=>{document.getElementById('detailModal').classList.remove('show');showPlayerProfile(button.dataset.livePlayer,null,button.dataset.liveName)})}
+      updateSubscriptionButton();
+    }
+    function showCourt(id){
+      if(!courts.some(c=>c.id===id))return;selectedCourtId=id;updatePresence();refreshCourtDetail();document.getElementById('detailModal').classList.add('show');
+      if(telegramInitData){loadActivity();loadCourtSubscriptions()}
+    }
+    function updateSubscriptionButton(){
+      const button=document.getElementById('courtSubscribe');button.disabled=subscriptionBusy||subscriptionsLoading;
+      button.setAttribute('aria-pressed',String(subscribedCourts.has(selectedCourtId)));
+      button.textContent=subscriptionsLoading?'Загружаем подписку…':telegramInitData&&!subscriptionsReady?'Проверить подписку':subscribedCourts.has(selectedCourtId)?'Не звать на игры этой площадки':'Звать меня, когда нужны игроки';
+      document.getElementById('subscriptionHelp').textContent=subscribedCourts.has(selectedCourtId)?'Подписка включена. Приглашения придут в Telegram, не чаще одного раза за 30 минут.':'Отдельная подписка на приглашения. Добавление в избранное её не включает.';
+    }
+    async function loadCourtSubscriptions(){
+      if(!telegramInitData||subscriptionsLoading)return;subscriptionsLoading=true;updateSubscriptionButton();
+      try{const data=await gamesApi('/api/court-subscriptions');subscribedCourts=new Set(data.courtIds);subscriptionsReady=true}
+      catch(error){subscriptionsReady=false;toast('Не удалось загрузить подписки')}
+      finally{subscriptionsLoading=false;updateSubscriptionButton()}
+    }
+    async function toggleCourtSubscription(){
+      if(!telegramInitData){toast('Открой COURT через Telegram, чтобы подписаться');return}
+      if(subscriptionBusy)return;
+      if(!subscriptionsReady){await loadCourtSubscriptions();return}
+      const courtId=selectedCourtId,enabled=!subscribedCourts.has(courtId);subscriptionBusy=true;updateSubscriptionButton();
+      try{
+        if(enabled&&!telegramApp?.initDataUnsafe?.user?.allows_write_to_pm){
+          if(!telegramApp?.requestWriteAccess){toast('Обнови Telegram для получения приглашений');return}
+          const allowed=await new Promise(resolve=>telegramApp.requestWriteAccess(resolve));if(!allowed){toast('Подписка не включена: нужно разрешить сообщения боту');return}
+        }
+        const data=await gamesApi('/api/court-subscriptions','POST',{courtId,enabled});subscribedCourts=new Set(data.courtIds);
+        toast(enabled?'Будем звать на игры этой площадки':'Подписка на площадку отключена');
+      }catch(error){toast(error.message)}finally{subscriptionBusy=false;updateSubscriptionButton()}
+    }
+    function playersNeeded(count){const last=count%10,teen=count%100;return `${count} ${teen>=11&&teen<=14?'игроков':last===1?'игрок':last>=2&&last<=4?'игрока':'игроков'}`}
+    function recruitmentControls(g){
+      const free=Math.max(0,g.capacity-g.players.length),active=g.recruiting&&free>0;
+      const label=active?`<div class="recruit-badge">${uiIcon('users')}Ищем ещё: ${playersNeeded(free)}</div>`:'';
+      if(g.createdBy!==playerId||!free)return label;
+      const wait=Math.max(0,Math.ceil(((g.recruitAvailableAt||0)-Date.now())/60000));
+      return label+`<div class="recruit-controls"><button data-recruit="${escapeChat(g.id)}" ${!active&&wait?'disabled':''}>${uiIcon('users')}${active?'Остановить поиск':wait?'Повторить через '+wait+' мин.':'Позвать ещё игроков'}</button><small>${active?'Поиск остановится, когда все места будут заняты.':'Подписчики площадки получат приглашение в Telegram.'}</small></div>`;
+    }
+    async function toggleRecruitment(id,button){
+      if(!telegramInitData){toast('Поиск общих игроков доступен в Telegram');return}
+      const game=games.find(item=>item.id===id);if(!game)return;button.disabled=true;
+      try{const data=await gamesApi(`/api/games/${encodeURIComponent(id)}/recruit`,'POST',{enabled:!game.recruiting});games=games.map(item=>item.id===id?data.game:item);renderGames();toast(data.game.recruiting?(data.queued?'Поиск включён. Приглашения поставлены в очередь.':'Поиск включён. Игра выделена в общем списке.'):'Поиск игроков остановлен')}
+      catch(error){button.disabled=false;toast(error.message);loadSharedGames()}
+    }
+    async function loadSharedGames(){
+      if(!telegramInitData||sharedGamesLoading)return;sharedGamesLoading=true;
+      try{const data=await gamesApi('/api/games');playerId=String(data.user.id);games=data.games;activityStats=data.activityStats||null;sharedGamesError=false;document.getElementById('gamesNote').textContent='Общий список игр · обновляется автоматически';renderGames();
+        if(currentTab==='profile'&&!document.getElementById('profileEditor')?.classList.contains('open'))renderProfile();
+        const invitedId=new URLSearchParams(location.search).get('game');if(invitedId&&invitedId!==highlightedInvitation&&currentTab==='games'){const target=[...document.querySelectorAll('[data-game]')].find(button=>button.dataset.game===invitedId);if(target){highlightedInvitation=invitedId;target.closest('.game-card')?.scrollIntoView({behavior:motionBehavior(),block:'center'});toast('Тебя пригласили в эту игру')}}
+      }catch(error){sharedGamesError=true;document.getElementById('gamesNote').textContent='Нет связи с общим списком игр. Попробуй обновить.';renderGames()}
+      finally{sharedGamesLoading=false}
+    }
+    async function refreshCommunity(){
+      if(document.hidden)return;
+      if(currentTab==='games')await loadSharedGames();
+      if(currentTab==='chat')await loadChat();
+      if(['map','saved','profile'].includes(currentTab)||document.getElementById('detailModal').classList.contains('show'))await loadActivity();
+      if(!telegramInitData){updatePresence();render();if(document.getElementById('detailModal').classList.contains('show'))refreshCourtDetail()}
+    }
+    function scheduleCommunityRefresh(){clearTimeout(communityTimer);if(!document.hidden)communityTimer=setTimeout(async()=>{await refreshCommunity();scheduleCommunityRefresh()},20000)}
+    function setupCommunity(){
+      document.getElementById('checkinHelp').textContent=telegramInitData?'Отметка будет видна другим игрокам и исчезнет через 2 часа.':'В браузере отметка видна только тебе. Для общего статуса открой COURT через Telegram.';
+      document.getElementById('checkinBtn').onclick=()=>openCheckin();
+      document.getElementById('detailJoin').onclick=()=>{document.getElementById('detailModal').classList.remove('show');openCheckin(selectedCourtId)};
+      document.getElementById('submitCheckin').onclick=async()=>{if(await checkIn(document.getElementById('courtSelect').value))document.getElementById('checkinModal').classList.remove('show')};
+      document.getElementById('leaveCourtBtn').onclick=leaveCourt;document.getElementById('courtSelect').onchange=syncPresenceControls;
+      document.getElementById('courtSubscribe').onclick=toggleCourtSubscription;
+      document.getElementById('refreshBtn').onclick=async()=>{if(telegramInitData)await loadActivity();else{render();toast('Общие отметки доступны через Telegram')}};
+      document.addEventListener('visibilitychange',()=>{if(document.hidden)clearTimeout(communityTimer);else{refreshCommunity();scheduleCommunityRefresh()}});
+      window.addEventListener('pagehide',()=>clearTimeout(communityTimer));window.addEventListener('pageshow',()=>{refreshCommunity();scheduleCommunityRefresh()});
+      updatePresence();refreshCommunity();scheduleCommunityRefresh();
+    }
+
+    setupRedesign();setupCommunity();
     render();requestAnimationFrame(()=>{initMap();startOnboarding().then(()=>{if(!document.getElementById('welcomeModal').classList.contains('show'))openInvitedGame()})});
   </script>
 </body>
