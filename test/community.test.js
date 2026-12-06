@@ -105,9 +105,62 @@ test('profile returns only the Telegram photo URL verified from initData', async
   assert.equal(withPhoto.status, 200);
   assert.equal(withPhoto.profile, null);
   assert.equal(withPhoto.photoUrl, photoUrl);
+  assert.deepEqual(withPhoto.rating, { overall: 60, wins: 0 });
 
   const unapprovedUrl = await api(2, '/api/profile', 'GET', undefined, 'https://example.com/avatar.jpg');
   assert.equal(unapprovedUrl.photoUrl, '');
+});
+
+test('player OVR starts at 60 and advances once for each recorded win', async () => {
+  const game = await createGame(1, 4, 150);
+  await api(2, `/api/games/${game.id}/join`, 'POST', {});
+  await api(3, `/api/games/${game.id}/join`, 'POST', {});
+  assert.equal((await api(2, '/api/profile')).rating.overall, 60);
+  assert.equal((await api(1, `/api/games/${game.id}/result`, 'POST', { winnerIds: ['1', '2'] })).status, 409);
+  await setGameStart(game.id, -1);
+
+  const organizerGames = await api(1, '/api/games');
+  assert.equal(organizerGames.resultCandidates.length, 1);
+  assert.deepEqual(organizerGames.resultCandidates[0].players.map(player => player.userId), ['1', '2', '3']);
+  assert.equal((await api(2, '/api/games')).resultCandidates.length, 0, 'Only the organizer receives games awaiting a result');
+
+  const notOrganizer = await api(2, `/api/games/${game.id}/result`, 'POST', { winnerIds: ['1', '2'] });
+  assert.equal(notOrganizer.status, 403);
+  assert.equal((await api(1, `/api/games/${game.id}/result`, 'POST', { winnerIds: ['1', 'outside'] })).status, 400);
+  assert.equal((await api(1, `/api/games/${game.id}/result`, 'POST', { winnerIds: ['1', '2', '3'] })).status, 400);
+
+  const attempts = await Promise.all([
+    api(1, `/api/games/${game.id}/result`, 'POST', { winnerIds: ['1', '2'] }),
+    api(1, `/api/games/${game.id}/result`, 'POST', { winnerIds: ['1', '2'] })
+  ]);
+  assert.deepEqual(attempts.map(result => result.status).sort(), [200, 409]);
+  assert.deepEqual((await api(1, '/api/profile')).rating, { overall: 61, wins: 1 });
+  assert.deepEqual((await api(2, '/api/profiles/2')).rating, { overall: 61, wins: 1 });
+  assert.deepEqual((await api(3, '/api/profile')).rating, { overall: 60, wins: 0 });
+  assert.equal((await api(1, '/api/games')).resultCandidates.length, 0);
+});
+
+test('player OVR caps at 99 and cancelled games do not count as wins', async () => {
+  const completed = Array.from({ length: 50 }, (_, index) => ({
+    id: `win-${index}`, time: Date.now() - 60_000, players: ['42', '43'], result: { winnerIds: ['42'] }
+  }));
+  completed.push({ id: 'cancelled-win', time: Date.now() - 60_000, cancelledAt: Date.now(), players: ['42', '43'], result: { winnerIds: ['42'] } });
+  await write('games.json', completed);
+
+  assert.deepEqual((await api(42, '/api/profile')).rating, { overall: 99, wins: 50 });
+});
+
+test('open shootaround sessions cannot award a match win', async () => {
+  const game = await createGame(1, 4, 150);
+  await api(2, `/api/games/${game.id}/join`, 'POST', {});
+  await setGameStart(game.id, -1);
+  const games = await read('games.json');
+  games.find(item => item.id === game.id).format = 'Броски';
+  await write('games.json', games);
+
+  assert.equal((await api(1, '/api/games')).resultCandidates.length, 0);
+  assert.equal((await api(1, `/api/games/${game.id}/result`, 'POST', { winnerIds: ['1'] })).status, 409);
+  assert.deepEqual((await api(1, '/api/profile')).rating, { overall: 60, wins: 0 });
 });
 
 test('closed profiles keep owner access and optional contact but redact public profile details', async () => {
@@ -143,6 +196,7 @@ test('closed profiles keep owner access and optional contact but redact public p
   assert.equal(closedProfile.profile.nickname, 'Игрок 801');
   assert.equal(closedProfile.profile.photoUrl, photoUrl);
   assert.equal(closedProfile.profile.username, 'player_801');
+  assert.deepEqual(closedProfile.rating, { overall: 60, wins: 0 });
   assert.equal(closedProfile.teams.length, 0);
   assert.equal(closedProfile.plus, null);
   assert.equal((await api(801, '/api/profile', 'POST', { profileVisibility: 'private' })).status, 400);

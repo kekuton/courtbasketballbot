@@ -42,7 +42,7 @@ test('first run skips profile onboarding and keeps Telegram identity and manual 
   const ctx = vm.createContext({
     telegramInitData: 'signed-test-user',
     telegramApp: { initDataUnsafe: { user: { first_name: 'Алексей', last_name: 'Игроков', username: 'alex', photo_url: 'https://t.me/i/userpic/alex.jpg' } } },
-    profilePrefs: {}, games: [], playerId: '42', checkedIn: null, activityStats: null, courts: [], socialInterests: [],
+    profilePrefs: {}, games: [], playerId: '42', checkedIn: null, activityStats: null, playerRating: { overall: 60, wins: 0 }, courts: [], socialInterests: [],
     socialCover: () => 'lines', uiIcon: () => '', socialTags: () => '', plusTeaser: () => '', escapeChat: String, Date,
     document: { getElementById: id => nodes.get(id), createElement: () => ({}) },
     renderTeams() {}, decoratePlus() {}, setupSocialProfile() {}, saveSocialProfile() {}
@@ -52,6 +52,7 @@ test('first run skips profile onboarding and keeps Telegram identity and manual 
 
   assert.equal(nodes.get('profileName').textContent, 'Алексей Игроков');
   assert.equal(nodes.get('profileAvatar').children[0].src, 'https://t.me/i/userpic/alex.jpg');
+  assert.match(nodes.get('profilePanel').innerHTML, /OVR <b>60<\/b><small>0 побед<\/small>/);
   nodes.get('profileEdit').onclick();
   assert.equal(nodes.get('profileEditor').classList.toggled, 'open');
   assert.match(nodes.get('profilePanel').innerHTML, /id="profileNickname"/);
@@ -430,10 +431,11 @@ test('game cards show waitlist, offer and organizer cancellation actions', () =>
       { id: 'organizer-summary', courtId: 'zelenka', time: Date.now() + 480_000, format: '3×3', capacity: 4, players: ['3', '4'], createdBy: '3', confirmationSummary: { confirmed: 1, pending: 1, notRequested: 0, removed: 1, freeSeats: 0, waitlistCount: 2, reservedUntil: Date.now() + 300_000 } }
     ],
     playerId: '3', telegramInitData: 'signed-test-user', sharedGamesError: false,
+    playerRating: { overall: 61, wins: 1 }, resultCandidates: [{ id: 'finished', courtId: 'zelenka', time: Date.now() - 3_600_000, format: '3×3', players: [{ userId: '3', name: 'Победитель' }, { userId: '4', name: 'Игрок 4' }] }],
     courts: [{ id: 'zelenka', short: 'Зелёнка', address: 'Площадка' }],
     document: { getElementById: () => holder, hidden: false },
     Date, Array, Math, escapeChat: String, uiIcon: () => '<svg></svg>', recruitmentControls: () => '',
-    formatRsvpCountdown: () => 'До дедлайна: 59 мин 59 сек', startRsvpCountdown: () => {}, stopRsvpCountdown: () => {}
+    formatRsvpCountdown: () => 'До дедлайна: 59 мин 59 сек', startRsvpCountdown: () => {}, stopRsvpCountdown: () => {}, showCreateGame: () => {}
   });
   vm.runInContext(functionSource('renderGames'), ctx);
   ctx.renderGames();
@@ -450,4 +452,11 @@ test('game cards show waitlist, offer and organizer cancellation actions', () =>
   assert.match(holder.innerHTML, /Ты отказался от игры/);
   assert.match(holder.innerHTML, /Подтвердили: 1 · Ждут: 1 · Без запроса: 0 · Отказались\/сняты: 1/);
   assert.match(holder.innerHTML, /Место в резерве очереди до .*в очереди: 2/);
+  assert.match(holder.innerHTML, /data-result-card="finished"/);
+  assert.match(holder.innerHTML, /value="3">Победитель/);
+  assert.match(holder.innerHTML, /data-submit-result="finished">Сохранить победителей/);
+  ctx.games = [];
+  ctx.renderGames();
+  assert.match(holder.innerHTML, /Нет предстоящих игр/);
+  assert.match(holder.innerHTML, /data-result-card="finished"/);
 });

@@ -21,6 +21,8 @@ const WAITLIST_OFFER_TTL = 10 * 60 * 1000;
 const RSVP_REQUEST_WINDOW = 2 * 60 * 60 * 1000;
 const RSVP_REMINDER_WINDOW = 90 * 60 * 1000;
 const RSVP_CONFIRMATION_CUTOFF = 60 * 60 * 1000;
+const INITIAL_PLAYER_OVERALL = 60;
+const MAX_PLAYER_OVERALL = 99;
 const MAX_PROFILE_COVER_BYTES = 1_000_000;
 const MAX_PROFILE_COVER_WIDTH = 1600;
 const MAX_PROFILE_COVER_HEIGHT = 1080;
@@ -298,6 +300,15 @@ function cleanGame(game, userId) {
   };
 }
 
+function getPlayerRating(games, userId) {
+  const wins = games.reduce((total, game) => {
+    const winnerIds = game.result?.winnerIds;
+    return total + (!game.cancelledAt && game.status !== 'cancelled' && game.time <= Date.now() &&
+      Array.isArray(winnerIds) && winnerIds.includes(userId) ? 1 : 0);
+  }, 0);
+  return { overall: Math.min(MAX_PLAYER_OVERALL, INITIAL_PLAYER_OVERALL + wins), wins };
+}
+
 function gameIsOpen(game, now = Date.now()) {
   return game.time > now && !game.cancelledAt && game.status !== 'cancelled';
 }
@@ -468,10 +479,10 @@ async function api(req, res, url) {
   }
 
   if (req.method === 'GET' && url.pathname === '/api/profile') {
-    const profiles = await readJsonFile(PROFILES_FILE, {});
+    const [profiles, games] = await Promise.all([readJsonFile(PROFILES_FILE, {}), readGames()]);
     const saved = profiles[user.id];
     const profile = saved ? { ...saved, profileVisibility: saved.profileVisibility === 'closed' ? 'closed' : 'open' } : null;
-    return sendJson(res, 200, { profile, photoUrl: user.photoUrl });
+    return sendJson(res, 200, { profile, photoUrl: user.photoUrl, rating: getPlayerRating(games, user.id) });
   }
 
   if (req.method === 'POST' && url.pathname === '/api/profile/cover') {
@@ -524,7 +535,7 @@ async function api(req, res, url) {
 
   const publicProfileMatch = url.pathname.match(/^\/api\/profiles\/(\d{1,16})$/);
   if (req.method === 'GET' && publicProfileMatch) {
-    const profiles = await readJsonFile(PROFILES_FILE, {});
+    const [profiles, games] = await Promise.all([readJsonFile(PROFILES_FILE, {}), readGames()]);
     const id = publicProfileMatch[1], saved = profiles[id], isOpen = saved?.profileVisibility !== 'closed';
     const username = saved?.allowContact && /^[a-zA-Z0-9_]{5,32}$/.test(saved.username || '') ? saved.username : '';
     const publicProfile = saved ? isOpen
@@ -544,6 +555,7 @@ async function api(req, res, url) {
     const teams = await readJsonFile(TEAMS_FILE, []);
     return sendJson(res, 200, {
       userId: id, profile: publicProfile,
+      rating: getPlayerRating(games, id),
       teams: isOpen ? teams.filter(t => t.members.includes(id)).map(t => ({ name: t.name, members: t.members.length })) : [],
       plus: isOpen ? await courtPlus.publicStatus(id) : null
     });
@@ -630,8 +642,16 @@ async function api(req, res, url) {
     const allGames = await readGames();
     const games = allGames.filter(game => gameIsOpen(game)).sort((a, b) => a.time - b.time).map(game => cleanGame(game, user.id));
     const completedByUser = allGames.filter(game => !game.cancelledAt && game.time <= Date.now() && game.players.includes(user.id));
+    const gamesAwaitingResult = allGames.filter(game => game.createdBy === user.id && game.format !== 'Броски' && !game.cancelledAt && game.status !== 'cancelled' &&
+      !game.result && game.time <= Date.now() && Array.isArray(game.players) && game.players.length > 1).sort((a, b) => b.time - a.time);
+    const profiles = gamesAwaitingResult.length ? await readJsonFile(PROFILES_FILE, {}) : {};
+    const resultCandidates = gamesAwaitingResult
+      .map(game => ({
+        id: game.id, courtId: game.courtId, time: game.time, format: game.format,
+        players: game.players.map(playerId => ({ userId: playerId, name: profiles[playerId]?.nickname || `Игрок ${playerId}` }))
+      }));
     const activityStats = { completedGames: completedByUser.length, hostedGames: allGames.filter(game => game.createdBy === user.id).length, courtsPlayed: new Set(completedByUser.map(game => game.courtId)).size };
-    return sendJson(res, 200, { games, user, activityStats });
+    return sendJson(res, 200, { games, user, activityStats, rating: getPlayerRating(allGames, user.id), resultCandidates });
   }
 
   if (req.method === 'POST' && url.pathname === '/api/games') {
@@ -645,6 +665,41 @@ async function api(req, res, url) {
     await updateGames(games => games.push(game));
     void scanGameConfirmations();
     return sendJson(res, 201, { game: cleanGame(game, user.id) });
+  }
+
+  const gameResultMatch = url.pathname.match(/^\/api\/games\/([\w-]+)\/result$/);
+  if (req.method === 'POST' && gameResultMatch) {
+    const body = await readBody(req);
+    if (!Array.isArray(body.winnerIds) || body.winnerIds.some(id => typeof id !== 'string')) {
+      return sendJson(res, 400, { error: 'Укажи победителей матча' });
+    }
+    const winnerIds = [...new Set(body.winnerIds)];
+    let result;
+    const status = await updateGames(games => {
+      const game = games.find(item => item.id === gameResultMatch[1]);
+      if (!game || game.cancelledAt || game.status === 'cancelled') return 404;
+      if (game.createdBy !== user.id) return 403;
+      if (game.format === 'Броски') return 409;
+      if (game.time > Date.now()) return 409;
+      if (game.result) return 409;
+      if (!Array.isArray(game.players) || game.players.length < 2 ||
+          winnerIds.length === 0 || winnerIds.length >= game.players.length ||
+          winnerIds.some(id => !game.players.includes(id))) return 400;
+      result = { winnerIds, recordedAt: Date.now(), recordedBy: user.id };
+      game.result = result;
+      return 200;
+    });
+    if (status !== 200) {
+      const messages = {
+        400: 'Выбери победителей из записанных игроков; должна остаться хотя бы одна проигравшая сторона',
+        403: 'Результат может отметить только организатор',
+        404: 'Игра не найдена или отменена',
+        409: 'Результат можно отметить только после баскетбольного матча и только один раз'
+      };
+      return sendJson(res, status, { error: messages[status] });
+    }
+    const allGames = await readGames();
+    return sendJson(res, 200, { result, rating: getPlayerRating(allGames, user.id) });
   }
 
   const recruitMatch = url.pathname.match(/^\/api\/games\/([\w-]+)\/recruit$/);
