@@ -226,6 +226,25 @@ test('game court picker selects a court card instead of a dropdown', () => {
   assert.equal(input.value, 'school8');
 });
 
+test('1×1 format fixes the game capacity at two players', () => {
+  assert.match(html, /<button>1×1<\/button>/);
+  assert.match(html, /<option>2<\/option>/);
+  const capacity = { value: '4', disabled: false };
+  const selected = { classList: { remove() {} } };
+  const ctx = vm.createContext({
+    selectedGameFormat: '3×3', selectedGameCapacity: '6',
+    document: { querySelector: () => selected, getElementById: () => capacity }
+  });
+  vm.runInContext(functionSource('selectGameFormat'), ctx);
+
+  ctx.selectGameFormat({ textContent: '1×1', classList: { add() {} } });
+  assert.equal(capacity.value, '2');
+  assert.equal(capacity.disabled, true);
+  ctx.selectGameFormat({ textContent: '5×5', classList: { add() {} } });
+  assert.equal(capacity.value, '4');
+  assert.equal(capacity.disabled, false);
+});
+
 test('court details open the matching court chat without changing the global chat entry', () => {
   assert.match(html, /id="courtChatButton"[^>]*>Чат площадки/);
   assert.match(html, /id="chatGlobalLink"[^>]*><span>Общий чат игроков<\/span>/);

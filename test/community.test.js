@@ -46,8 +46,8 @@ const recruit = (id, gameId, enabled = true) => api(id, `/api/games/${gameId}/re
 const waitlist = (id, gameId, action = 'join') => api(id, `/api/games/${gameId}/waitlist`, 'POST', { action });
 const offer = (id, gameId, accept) => api(id, `/api/games/${gameId}/offer`, 'POST', { accept });
 const confirmation = (id, gameId, action) => api(id, `/api/games/${gameId}/confirmation`, 'POST', { action });
-async function createGame(id = 1, capacity = 4, minutes = 60) {
-  const result = await api(id, '/api/games', 'POST', { courtId: 'zelenka', time: Date.now() + minutes * 60_000, capacity, format: '3×3' });
+async function createGame(id = 1, capacity = 4, minutes = 60, format = '3×3') {
+  const result = await api(id, '/api/games', 'POST', { courtId: 'zelenka', time: Date.now() + minutes * 60_000, capacity, format });
   assert.equal(result.status, 201);
   await app.scanGameConfirmations();
   return result.game;
@@ -411,6 +411,17 @@ test('filling the game stops recruitment; leaving does not restart invitations; 
   assert.equal((await recruit(1, game.id)).status, 429);
   const stored = await read('games.json'); stored[0].lastRecruitAt = Date.now() - 1800001; await write('games.json', stored);
   assert.equal((await recruit(1, game.id)).status, 200);
+});
+
+test('1×1 format is limited to two players and supports two-person games', async () => {
+  const time = Date.now() + 150 * 60_000;
+  assert.equal((await api(1, '/api/games', 'POST', { courtId: 'zelenka', time, capacity: 4, format: '1×1' })).status, 400);
+
+  const game = await createGame(1, 2, 150, '1×1');
+  assert.equal(game.capacity, 2);
+  assert.equal(game.format, '1×1');
+  assert.equal((await api(2, `/api/games/${game.id}/join`, 'POST', {})).status, 200);
+  assert.equal((await api(3, `/api/games/${game.id}/join`, 'POST', {})).status, 409);
 });
 
 test('full games have an ordered waitlist with idempotent concurrent joins', async () => {
