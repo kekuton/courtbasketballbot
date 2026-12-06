@@ -18,6 +18,8 @@ const PROFILE_COVERS_DIR = path.join(DATA_DIR, 'profile-covers');
 const CHECKIN_TTL = 2 * 60 * 60 * 1000;
 const RECRUIT_COOLDOWN = 30 * 60 * 1000;
 const WAITLIST_OFFER_TTL = 10 * 60 * 1000;
+const RSVP_REQUEST_WINDOW = 2 * 60 * 60 * 1000;
+const RSVP_CONFIRMATION_CUTOFF = 60 * 60 * 1000;
 const MAX_PROFILE_COVER_BYTES = 1_000_000;
 const MAX_PROFILE_COVER_WIDTH = 1600;
 const MAX_PROFILE_COVER_HEIGHT = 1080;
@@ -42,6 +44,7 @@ const chatRate = new Map();
 let reminderScanRunning = false;
 let recruitmentScanRunning = false;
 let waitlistScanRunning = false;
+let confirmationScanPromise = null;
 
 async function readJsonFile(file, fallback) {
   try { return JSON.parse(await fs.readFile(file, 'utf8')); }
@@ -270,9 +273,11 @@ function cleanGame(game, userId) {
   const waitlist = Array.isArray(game.waitlist) ? game.waitlist : [];
   const waitlistOffer = game.waitlistOffer?.userId === userId ? game.waitlistOffer : null;
   const reservedSeats = game.waitlistOffer?.expiresAt > Date.now() ? 1 : 0;
+  const confirmationStatus = userId ? game.confirmations?.[userId]?.status || null : null;
   return {
     id: game.id, courtId: game.courtId, time: game.time, format: game.format,
     capacity: game.capacity, players: game.players, createdBy: game.createdBy,
+    confirmationStatus,
     recruiting: Boolean(game.recruitment?.active && gameIsOpen(game) && game.players.length + reservedSeats < game.capacity),
     recruitAvailableAt: game.lastRecruitAt ? game.lastRecruitAt + RECRUIT_COOLDOWN : 0,
     waitlistCount: waitlist.length,
@@ -325,6 +330,22 @@ function advanceWaitlist(game, blocks, now = Date.now()) {
     return game.waitlistOffer;
   }
   game.waitlistOffer = null;
+  return null;
+}
+
+function initializePlayerConfirmation(game, userId, now = Date.now()) {
+  if (!game.confirmations || typeof game.confirmations !== 'object' || Array.isArray(game.confirmations)) game.confirmations = {};
+  const existing = game.confirmations[userId];
+  if (existing?.status === 'confirmed' || existing?.status === 'pending') return existing;
+
+  const remaining = game.time - now;
+  if (remaining <= RSVP_CONFIRMATION_CUTOFF) {
+    return game.confirmations[userId] = { status: 'confirmed', confirmedAt: now, reason: 'joined-after-cutoff' };
+  }
+  if (remaining <= RSVP_REQUEST_WINDOW) {
+    return game.confirmations[userId] = { status: 'pending', requestedAt: now };
+  }
+  delete game.confirmations[userId];
   return null;
 }
 
@@ -609,8 +630,10 @@ async function api(req, res, url) {
       return sendJson(res, 400, { error: 'Invalid game details' });
     }
     const game = { id: crypto.randomUUID(), courtId: body.courtId, time, format: body.format, capacity, createdBy: user.id, players: [user.id], createdAt: Date.now() };
+    initializePlayerConfirmation(game, user.id);
     await updateGames(games => games.push(game));
-    return sendJson(res, 201, { game: cleanGame(game) });
+    void scanGameConfirmations();
+    return sendJson(res, 201, { game: cleanGame(game, user.id) });
   }
 
   const recruitMatch = url.pathname.match(/^\/api\/games\/([\w-]+)\/recruit$/);
@@ -654,16 +677,53 @@ async function api(req, res, url) {
           if (game.players.length + (game.waitlistOffer?.expiresAt > Date.now() ? 1 : 0) >= game.capacity) return 409;
           game.players.push(user.id);
           game.waitlist = (game.waitlist || []).filter(entry => entry.userId !== user.id);
+          initializePlayerConfirmation(game, user.id);
           if (game.players.length >= game.capacity && game.recruitment) game.recruitment.active = false;
         }
       } else {
-        game.players = game.players.filter(id => id !== user.id);
+        if (game.players.includes(user.id)) {
+          if (!game.confirmations || typeof game.confirmations !== 'object' || Array.isArray(game.confirmations)) game.confirmations = {};
+          game.confirmations[user.id] = { status: 'declined', declinedAt: Date.now(), reason: 'left-game' };
+          game.players = game.players.filter(id => id !== user.id);
+        }
         advanceWaitlist(game, blocks);
       }
       result = cleanGame(game, user.id);
       return 200;
     });
     if (status !== 200) return sendJson(res, status, { error: status === 409 ? 'Game is full' : 'Game not found' });
+    void scanGameConfirmations();
+    return sendJson(res, 200, { game: result });
+  }
+
+  const confirmationMatch = url.pathname.match(/^\/api\/games\/([\w-]+)\/confirmation$/);
+  if (req.method === 'POST' && confirmationMatch) {
+    const body = await readBody(req);
+    if (!['confirm', 'decline'].includes(body.action)) return sendJson(res, 400, { error: 'Укажи подтверждение участия или отказ' });
+    let result;
+    const status = await updateGames(async games => {
+      const game = games.find(item => item.id === confirmationMatch[1]);
+      if (!game || !gameIsOpen(game)) return 404;
+      if (!Array.isArray(game.players) || !game.players.includes(user.id)) return 409;
+      if (!game.confirmations || typeof game.confirmations !== 'object' || Array.isArray(game.confirmations)) game.confirmations = {};
+      const confirmation = game.confirmations[user.id];
+      const now = Date.now();
+      if (body.action === 'confirm') {
+        if (confirmation?.status !== 'confirmed' && game.time - now <= RSVP_CONFIRMATION_CUTOFF) return 410;
+        game.confirmations[user.id] = { status: 'confirmed', confirmedAt: confirmation?.confirmedAt || now };
+      } else {
+        game.confirmations[user.id] = { status: 'declined', declinedAt: now, reason: 'player-declined' };
+        game.players = game.players.filter(id => id !== user.id);
+        const blocks = await readJsonFile(BLOCKS_FILE, {});
+        advanceWaitlist(game, blocks, now);
+      }
+      result = cleanGame(game, user.id);
+      return 200;
+    });
+    if (status !== 200) {
+      const messages = { 404: 'Игра уже недоступна', 409: 'Ты больше не записан на эту игру', 410: 'Срок подтверждения уже прошёл' };
+      return sendJson(res, status, { error: messages[status] });
+    }
     return sendJson(res, 200, { game: result });
   }
 
@@ -718,7 +778,10 @@ async function api(req, res, url) {
         return 409;
       }
       if (body.accept) {
-        if (!game.players.includes(user.id)) game.players.push(user.id);
+        if (!game.players.includes(user.id)) {
+          game.players.push(user.id);
+          initializePlayerConfirmation(game, user.id, now);
+        }
         game.waitlist = game.waitlist.filter(entry => entry.userId !== user.id);
         game.waitlistOffer = null;
         if (game.players.length >= game.capacity && game.recruitment) game.recruitment.active = false;
@@ -732,6 +795,7 @@ async function api(req, res, url) {
       return 200;
     });
     if (status !== 200) return sendJson(res, status, { error: status === 404 ? 'Игра уже недоступна' : 'Предложение уже недоступно' });
+    if (body.accept) void scanGameConfirmations();
     return sendJson(res, 200, { game: result });
   }
 
@@ -832,6 +896,74 @@ async function scanWaitlistOffers() {
   }
 }
 
+function scanGameConfirmations() {
+  if (confirmationScanPromise) return confirmationScanPromise;
+  confirmationScanPromise = (async () => {
+    try {
+      const scan = await updateGames(async games => {
+        const blocks = await readJsonFile(BLOCKS_FILE, {});
+        const notifications = [];
+        const now = Date.now();
+        for (const game of games) {
+          if (!gameIsOpen(game, now) || game.time - now > RSVP_REQUEST_WINDOW) continue;
+          if (!game.confirmations || typeof game.confirmations !== 'object' || Array.isArray(game.confirmations)) game.confirmations = {};
+
+          if (game.time - now > RSVP_CONFIRMATION_CUTOFF) {
+            for (const userId of game.players) {
+              let confirmation = game.confirmations[userId];
+              if (!confirmation) confirmation = game.confirmations[userId] = { status: 'pending', requestedAt: now };
+              if (confirmation.status !== 'pending' || confirmation.notificationAttemptedAt) continue;
+              confirmation.notificationAttemptedAt = now;
+              notifications.push({ gameId: game.id, userId, blocked: isBlocked(blocks, userId, game.createdBy) });
+            }
+            continue;
+          }
+
+          let removedPlayer = false;
+          for (const userId of [...game.players]) {
+            const confirmation = game.confirmations[userId];
+            if (!confirmation) {
+              game.confirmations[userId] = { status: 'confirmed', confirmedAt: now, reason: 'confirmation-window-missed' };
+            } else if (confirmation.status === 'pending') {
+              confirmation.status = 'expired';
+              confirmation.expiredAt = now;
+              game.players = game.players.filter(id => id !== userId);
+              removedPlayer = true;
+            }
+          }
+          if (removedPlayer) advanceWaitlist(game, blocks, now);
+        }
+        return notifications;
+      });
+
+      for (const notification of scan) {
+        if (notification.blocked) continue;
+        const [games, blocks] = await Promise.all([readGames(), readJsonFile(BLOCKS_FILE, {})]);
+        const game = games.find(item => item.id === notification.gameId);
+        if (!game || !gameIsOpen(game) || !game.players.includes(notification.userId) ||
+            game.confirmations?.[notification.userId]?.status !== 'pending' ||
+            isBlocked(blocks, notification.userId, game.createdBy)) continue;
+        if (!BOT_TOKEN) {
+          console.warn('COURT RSVP notification skipped: TELEGRAM_BOT_TOKEN is not configured');
+          continue;
+        }
+        const when = new Intl.DateTimeFormat('ru-RU', { timeZone: 'Asia/Sakhalin', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(game.time);
+        const deadline = new Intl.DateTimeFormat('ru-RU', { timeZone: 'Asia/Sakhalin', hour: '2-digit', minute: '2-digit' }).format(game.time - RSVP_CONFIRMATION_CUTOFF);
+        try {
+          await sendTelegramMessage(notification.userId, `🏀 Подтверди участие в игре ${game.format}.\n${COURT_LABELS[game.courtId] || 'площадка COURT'} · ${when} (Сахалин).\nОткрой COURT → «Игры» и выбери «Подтвердить» или «Не смогу». Если не подтвердить до ${deadline}, запись будет снята.`);
+        } catch (error) {
+          console.warn('COURT RSVP notification delivery failed:', error.message);
+        }
+      }
+    } catch (error) {
+      console.error('COURT RSVP scan failed:', error);
+    } finally {
+      confirmationScanPromise = null;
+    }
+  })();
+  return confirmationScanPromise;
+}
+
 async function scanGameReminders() {
   if (reminderScanRunning || !BOT_TOKEN) return;
   reminderScanRunning = true;
@@ -915,6 +1047,9 @@ async function startServer() {
     scanWaitlistOffers();
     const waitlistTimer = setInterval(scanWaitlistOffers, 15_000);
     waitlistTimer.unref();
+    scanGameConfirmations();
+    const confirmationTimer = setInterval(scanGameConfirmations, 15_000);
+    confirmationTimer.unref();
     courtPlus.start().catch(() => console.warn('COURT Plus: payment setup failed; purchases disabled. Restart to retry.'));
   });
 }
@@ -928,4 +1063,4 @@ if (require.main === module && process.argv[2] === '--plus-payments') {
   process.exitCode = 1;
 });
 
-module.exports = { server, scanRecruitmentAlerts, scanWaitlistOffers, scanGameReminders, migrateLegacyCourtReferences };
+module.exports = { server, scanRecruitmentAlerts, scanWaitlistOffers, scanGameConfirmations, scanGameReminders, migrateLegacyCourtReferences };

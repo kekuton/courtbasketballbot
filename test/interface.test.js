@@ -416,7 +416,11 @@ test('game cards show waitlist, offer and organizer cancellation actions', () =>
       { id: 'queued', courtId: 'zelenka', time: Date.now() + 60_000, format: '3×3', capacity: 2, players: ['1', '2'], createdBy: '1', waitlistCount: 2, waitlistPosition: 2 },
       { id: 'offered', courtId: 'zelenka', time: Date.now() + 120_000, format: '5×5', capacity: 2, players: ['1'], createdBy: '1', reservedSeats: 1, waitlistCount: 1, waitlistPosition: 1, waitlistOfferExpiresAt: Date.now() + 300_000 },
       { id: 'open-queue', courtId: 'zelenka', time: Date.now() + 150_000, format: '3×3', capacity: 4, players: ['1'], createdBy: '1', waitlistCount: 1, waitlistPosition: 1 },
-      { id: 'owned', courtId: 'zelenka', time: Date.now() + 180_000, format: '3×3', capacity: 4, players: ['3'], createdBy: '3' }
+      { id: 'owned', courtId: 'zelenka', time: Date.now() + 180_000, format: '3×3', capacity: 4, players: ['3'], createdBy: '3' },
+      { id: 'rsvp-pending', courtId: 'zelenka', time: Date.now() + 240_000, format: '3×3', capacity: 4, players: ['3'], createdBy: '3', confirmationStatus: 'pending' },
+      { id: 'rsvp-confirmed', courtId: 'zelenka', time: Date.now() + 300_000, format: '3×3', capacity: 4, players: ['3'], createdBy: '3', confirmationStatus: 'confirmed' },
+      { id: 'rsvp-expired', courtId: 'zelenka', time: Date.now() + 360_000, format: '3×3', capacity: 4, players: ['1'], createdBy: '1', confirmationStatus: 'expired' },
+      { id: 'rsvp-declined', courtId: 'zelenka', time: Date.now() + 420_000, format: '3×3', capacity: 4, players: ['1'], createdBy: '1', confirmationStatus: 'declined' }
     ],
     playerId: '3', telegramInitData: 'signed-test-user', sharedGamesError: false,
     courts: [{ id: 'zelenka', short: 'Зелёнка', address: 'Площадка' }],
@@ -430,4 +434,10 @@ test('game cards show waitlist, offer and organizer cancellation actions', () =>
   assert.match(holder.innerHTML, /data-offer-decline="offered"/);
   assert.match(holder.innerHTML, /data-waitlist="open-queue">Выйти из очереди/);
   assert.match(holder.innerHTML, /data-cancel-game="owned">Отменить игру/);
+  assert.match(holder.innerHTML, /data-confirm-game="rsvp-pending">Подтвердить/);
+  assert.match(holder.innerHTML, /data-decline-game="rsvp-pending">Не смогу/);
+  assert.match(holder.innerHTML, /Ожидает подтверждения до/);
+  assert.match(holder.innerHTML, /class="game-join joined" disabled>Иду ✓/);
+  assert.match(holder.innerHTML, /Запись снята — участие не подтверждено/);
+  assert.match(holder.innerHTML, /Ты отказался от игры/);
 });
