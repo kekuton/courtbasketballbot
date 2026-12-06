@@ -43,6 +43,8 @@ function withJpegWidth(image, width) {
 }
 const subscribe = (id, courtId = 'zelenka', enabled = true) => api(id, '/api/court-subscriptions', 'POST', { courtId, enabled });
 const recruit = (id, gameId, enabled = true) => api(id, `/api/games/${gameId}/recruit`, 'POST', { enabled });
+const waitlist = (id, gameId, action = 'join') => api(id, `/api/games/${gameId}/waitlist`, 'POST', { action });
+const offer = (id, gameId, accept) => api(id, `/api/games/${gameId}/offer`, 'POST', { accept });
 async function createGame(id = 1, capacity = 4, minutes = 60) {
   const result = await api(id, '/api/games', 'POST', { courtId: 'zelenka', time: Date.now() + minutes * 60_000, capacity, format: '3×3' });
   assert.equal(result.status, 201); return result.game;
@@ -346,6 +348,121 @@ test('filling the game stops recruitment; leaving does not restart invitations; 
   assert.equal((await recruit(1, game.id)).status, 429);
   const stored = await read('games.json'); stored[0].lastRecruitAt = Date.now() - 1800001; await write('games.json', stored);
   assert.equal((await recruit(1, game.id)).status, 200);
+});
+
+test('full games have an ordered waitlist with idempotent concurrent joins', async () => {
+  const game = await createGame(1, 2);
+  assert.equal((await waitlist(3, game.id)).status, 409);
+  await api(2, `/api/games/${game.id}/join`, 'POST', {});
+  const duplicate = await Promise.all([waitlist(3, game.id), waitlist(3, game.id)]);
+  assert.deepEqual(duplicate.map(response => response.status), [200, 200]);
+  assert.equal((await waitlist(4, game.id)).status, 200);
+  assert.equal((await waitlist(1, game.id)).status, 409);
+  assert.equal((await waitlist(2, game.id)).status, 409);
+  const first = (await api(3, '/api/games')).games[0];
+  const second = (await api(4, '/api/games')).games[0];
+  assert.equal(first.waitlistPosition, 1);
+  assert.equal(second.waitlistPosition, 2);
+  assert.equal(first.waitlistCount, 2);
+  assert.equal(first.waitlist, undefined, 'Other players’ Telegram IDs are never exposed');
+  await waitlist(3, game.id, 'leave');
+  assert.equal((await api(4, '/api/games')).games[0].waitlistPosition, 1);
+});
+
+test('a released seat is reserved atomically and only the offered player can accept it', async () => {
+  const game = await createGame(1, 2);
+  await api(2, `/api/games/${game.id}/join`, 'POST', {});
+  await waitlist(3, game.id);
+  await api(2, `/api/games/${game.id}/leave`, 'POST', {});
+  const expiresAt = (await api(3, '/api/games')).games[0].waitlistOfferExpiresAt;
+  assert.ok(expiresAt - Date.now() > 9 * 60_000 && expiresAt - Date.now() <= 10 * 60_000);
+  assert.equal((await api(4, `/api/games/${game.id}/join`, 'POST', {})).status, 409);
+  const attempts = await Promise.all([offer(3, game.id, true), offer(3, game.id, true)]);
+  assert.deepEqual(attempts.map(response => response.status).sort(), [200, 409]);
+  const stored = await read('games.json');
+  assert.equal(stored[0].players.filter(id => id === '3').length, 1);
+  assert.equal(stored[0].players.length, stored[0].capacity);
+});
+
+test('offer timeout removes the first candidate and promotes the next in order', async () => {
+  const game = await createGame(1, 2);
+  await api(2, `/api/games/${game.id}/join`, 'POST', {});
+  await waitlist(3, game.id);
+  await waitlist(4, game.id);
+  await api(2, `/api/games/${game.id}/leave`, 'POST', {});
+  await app.scanWaitlistOffers();
+  assert.deepEqual(deliveries.map(message => message.chat_id), ['3']);
+  const stored = await read('games.json');
+  stored[0].waitlistOffer.expiresAt = Date.now() - 1;
+  await write('games.json', stored);
+  await app.scanWaitlistOffers();
+  assert.deepEqual(deliveries.map(message => message.chat_id), ['3', '4']);
+  assert.equal((await api(4, '/api/games')).games[0].waitlistPosition, 1);
+  assert.ok((await api(4, '/api/games')).games[0].waitlistOfferExpiresAt > Date.now());
+});
+
+test('leaving the queue while holding an offer immediately releases it to the next player', async () => {
+  const game = await createGame(1, 2);
+  await api(2, `/api/games/${game.id}/join`, 'POST', {});
+  await waitlist(3, game.id);
+  await waitlist(4, game.id);
+  await api(2, `/api/games/${game.id}/leave`, 'POST', {});
+  await waitlist(3, game.id, 'leave');
+  assert.equal((await api(3, '/api/games')).games[0].waitlistPosition, null);
+  assert.ok((await api(4, '/api/games')).games[0].waitlistOfferExpiresAt > Date.now());
+});
+
+test('declining or leaving an offer advances the queue; cancelled and deleted games close it', async () => {
+  const game = await createGame(1, 2);
+  await api(2, `/api/games/${game.id}/join`, 'POST', {});
+  await waitlist(3, game.id);
+  await waitlist(4, game.id);
+  await api(2, `/api/games/${game.id}/leave`, 'POST', {});
+  assert.equal((await offer(3, game.id, false)).status, 200);
+  assert.ok((await api(4, '/api/games')).games[0].waitlistOfferExpiresAt > Date.now());
+  assert.equal((await api(2, `/api/games/${game.id}/cancel`, 'POST', {})).status, 403);
+  assert.equal((await api(1, `/api/games/${game.id}/cancel`, 'POST', {})).status, 200);
+  await app.scanWaitlistOffers();
+  assert.equal(deliveries.length, 0);
+  const cancelled = await read('games.json');
+  assert.deepEqual(cancelled[0].waitlist, []);
+  assert.equal(cancelled[0].waitlistOffer, null);
+  assert.deepEqual((await api(4, '/api/games')).games, []);
+  assert.equal((await api(4, `/api/games/${game.id}/offer`, 'POST', { accept: true })).status, 404);
+
+  const missing = await createGame();
+  await write('games.json', []);
+  assert.equal((await waitlist(2, missing.id)).status, 404);
+});
+
+test('blocked players are skipped and failed Telegram delivery leaves an in-app offer', async () => {
+  const game = await createGame(1, 2);
+  await api(2, `/api/games/${game.id}/join`, 'POST', {});
+  await waitlist(3, game.id);
+  await waitlist(4, game.id);
+  await api(3, '/api/blocks', 'POST', { userId: '1', blocked: true });
+  await api(2, `/api/games/${game.id}/leave`, 'POST', {});
+  failDelivery = true;
+  await app.scanWaitlistOffers();
+  assert.deepEqual(deliveries.map(message => message.chat_id), ['4']);
+  const gameForPlayer = (await api(4, '/api/games')).games[0];
+  assert.ok(gameForPlayer.waitlistOfferExpiresAt > Date.now());
+  assert.equal((await offer(4, game.id, true)).status, 200);
+});
+
+test('legacy games without waitlist fields remain readable and can use the queue', async () => {
+  const game = { id: 'legacy-game', courtId: 'zelenka', time: Date.now() + 60_000, format: '3×3', capacity: 2, createdBy: '1', players: ['1', '2'] };
+  await write('games.json', [game]);
+  const listed = (await api(3, '/api/games')).games[0];
+  assert.equal(listed.waitlistCount, 0);
+  assert.equal(listed.waitlistPosition, null);
+  assert.equal((await waitlist(3, game.id)).status, 200);
+  assert.equal((await api(3, '/api/games')).games[0].waitlistPosition, 1);
+  const stored = await read('games.json');
+  stored[0].time = Date.now() - 1;
+  await write('games.json', stored);
+  assert.deepEqual((await api(3, '/api/games')).games, []);
+  assert.equal((await waitlist(3, game.id)).status, 404);
 });
 
 test('recipient cooldown spans games and failed deliveries are not repeatedly sent', async () => {

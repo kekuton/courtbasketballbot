@@ -408,3 +408,26 @@ test('recruitment controls enforce owner, capacity and cooldown display', () => 
   s.run('game.recruiting=true'); markup = s.run('recruitmentControls(game)'); assert.match(markup, /Остановить поиск/); assert.doesNotMatch(markup, /disabled/);
   s.run("game.players=['1','2','3','4']"); assert.equal(s.run('recruitmentControls(game)'), '');
 });
+
+test('game cards show waitlist, offer and organizer cancellation actions', () => {
+  const holder = { innerHTML: '', querySelectorAll: () => [] };
+  const ctx = vm.createContext({
+    games: [
+      { id: 'queued', courtId: 'zelenka', time: Date.now() + 60_000, format: '3×3', capacity: 2, players: ['1', '2'], createdBy: '1', waitlistCount: 2, waitlistPosition: 2 },
+      { id: 'offered', courtId: 'zelenka', time: Date.now() + 120_000, format: '5×5', capacity: 2, players: ['1'], createdBy: '1', reservedSeats: 1, waitlistCount: 1, waitlistPosition: 1, waitlistOfferExpiresAt: Date.now() + 300_000 },
+      { id: 'open-queue', courtId: 'zelenka', time: Date.now() + 150_000, format: '3×3', capacity: 4, players: ['1'], createdBy: '1', waitlistCount: 1, waitlistPosition: 1 },
+      { id: 'owned', courtId: 'zelenka', time: Date.now() + 180_000, format: '3×3', capacity: 4, players: ['3'], createdBy: '3' }
+    ],
+    playerId: '3', telegramInitData: 'signed-test-user', sharedGamesError: false,
+    courts: [{ id: 'zelenka', short: 'Зелёнка', address: 'Площадка' }],
+    document: { getElementById: () => holder },
+    Date, Array, Math, escapeChat: String, uiIcon: () => '<svg></svg>', recruitmentControls: () => ''
+  });
+  vm.runInContext(functionSource('renderGames'), ctx);
+  ctx.renderGames();
+  assert.match(holder.innerHTML, /data-waitlist="queued">Выйти из очереди/);
+  assert.match(holder.innerHTML, /data-offer-accept="offered">Занять место/);
+  assert.match(holder.innerHTML, /data-offer-decline="offered"/);
+  assert.match(holder.innerHTML, /data-waitlist="open-queue">Выйти из очереди/);
+  assert.match(holder.innerHTML, /data-cancel-game="owned">Отменить игру/);
+});

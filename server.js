@@ -17,6 +17,7 @@ const SUBSCRIPTIONS_FILE = path.join(DATA_DIR, 'court-subscriptions.json');
 const PROFILE_COVERS_DIR = path.join(DATA_DIR, 'profile-covers');
 const CHECKIN_TTL = 2 * 60 * 60 * 1000;
 const RECRUIT_COOLDOWN = 30 * 60 * 1000;
+const WAITLIST_OFFER_TTL = 10 * 60 * 1000;
 const MAX_PROFILE_COVER_BYTES = 1_000_000;
 const MAX_PROFILE_COVER_WIDTH = 1600;
 const MAX_PROFILE_COVER_HEIGHT = 1080;
@@ -40,6 +41,7 @@ let writes = Promise.resolve();
 const chatRate = new Map();
 let reminderScanRunning = false;
 let recruitmentScanRunning = false;
+let waitlistScanRunning = false;
 
 async function readJsonFile(file, fallback) {
   try { return JSON.parse(await fs.readFile(file, 'utf8')); }
@@ -264,13 +266,66 @@ function sendJson(res, status, value) {
   res.end(JSON.stringify(value));
 }
 
-function cleanGame(game) {
+function cleanGame(game, userId) {
+  const waitlist = Array.isArray(game.waitlist) ? game.waitlist : [];
+  const waitlistOffer = game.waitlistOffer?.userId === userId ? game.waitlistOffer : null;
+  const reservedSeats = game.waitlistOffer?.expiresAt > Date.now() ? 1 : 0;
   return {
     id: game.id, courtId: game.courtId, time: game.time, format: game.format,
     capacity: game.capacity, players: game.players, createdBy: game.createdBy,
-    recruiting: Boolean(game.recruitment?.active && game.time > Date.now() && game.players.length < game.capacity),
-    recruitAvailableAt: game.lastRecruitAt ? game.lastRecruitAt + RECRUIT_COOLDOWN : 0
+    recruiting: Boolean(game.recruitment?.active && gameIsOpen(game) && game.players.length + reservedSeats < game.capacity),
+    recruitAvailableAt: game.lastRecruitAt ? game.lastRecruitAt + RECRUIT_COOLDOWN : 0,
+    waitlistCount: waitlist.length,
+    waitlistPosition: userId ? waitlist.findIndex(entry => entry.userId === userId) + 1 || null : null,
+    waitlistOfferExpiresAt: waitlistOffer?.expiresAt || null,
+    reservedSeats
   };
+}
+
+function gameIsOpen(game, now = Date.now()) {
+  return game.time > now && !game.cancelledAt && game.status !== 'cancelled';
+}
+
+function isBlocked(blocks, userId, organizerId) {
+  return (blocks[userId] || []).includes(organizerId) || (blocks[organizerId] || []).includes(userId);
+}
+
+function advanceWaitlist(game, blocks, now = Date.now()) {
+  game.waitlist = Array.isArray(game.waitlist)
+    ? game.waitlist.filter(entry => entry && typeof entry.userId === 'string')
+    : [];
+  if (!gameIsOpen(game, now)) {
+    game.waitlist = [];
+    game.waitlistOffer = null;
+    return null;
+  }
+
+  const offer = game.waitlistOffer;
+  if (offer) {
+    const queued = game.waitlist.some(entry => entry.userId === offer.userId);
+    if (!Number.isFinite(offer.expiresAt) || offer.expiresAt <= now || !queued || game.players.includes(offer.userId) || isBlocked(blocks, offer.userId, game.createdBy)) {
+      game.waitlist = game.waitlist.filter(entry => entry.userId !== offer.userId);
+      game.waitlistOffer = null;
+    } else if (game.players.length < game.capacity) {
+      return offer;
+    } else {
+      game.waitlistOffer = null;
+      return null;
+    }
+  }
+
+  if (game.players.length >= game.capacity) return null;
+  while (game.waitlist.length) {
+    const next = game.waitlist[0];
+    if (game.players.includes(next.userId) || next.userId === game.createdBy || isBlocked(blocks, next.userId, game.createdBy)) {
+      game.waitlist.shift();
+      continue;
+    }
+    game.waitlistOffer = { userId: next.userId, offeredAt: now, expiresAt: now + WAITLIST_OFFER_TTL };
+    return game.waitlistOffer;
+  }
+  game.waitlistOffer = null;
+  return null;
 }
 
 const courtPlus = require('./court-plus')({ dataDir: DATA_DIR, botToken: BOT_TOKEN, readJsonFile, updateStore, readGames, sendJson, readBody });
@@ -470,11 +525,13 @@ async function api(req, res, url) {
   if (req.method === 'POST' && url.pathname === '/api/blocks') {
     const body = await readBody(req), target = String(body.userId || '');
     if (!/^\d{1,16}$/.test(target) || target === user.id || typeof body.blocked !== 'boolean') return sendJson(res, 400, { error: 'Некорректный игрок' });
-    const blocks = await readJsonFile(BLOCKS_FILE, {}), users = new Set(blocks[user.id] || []);
-    if (body.blocked) users.add(target); else users.delete(target);
-    blocks[user.id] = [...users];
-    await saveJsonFile(BLOCKS_FILE, blocks);
-    return sendJson(res, 200, { users: blocks[user.id] });
+    const users = await updateStore(BLOCKS_FILE, {}, blocks => {
+      const current = new Set(blocks[user.id] || []);
+      if (body.blocked) current.add(target); else current.delete(target);
+      blocks[user.id] = [...current];
+      return blocks[user.id];
+    });
+    return sendJson(res, 200, { users });
   }
 
   const reportMatch = url.pathname.match(/^\/api\/chat\/([\w-]+)\/report$/);
@@ -539,8 +596,8 @@ async function api(req, res, url) {
 
   if (req.method === 'GET' && url.pathname === '/api/games') {
     const allGames = await readGames();
-    const games = allGames.filter(game => game.time > Date.now()).sort((a, b) => a.time - b.time).map(cleanGame);
-    const completedByUser = allGames.filter(game => game.time <= Date.now() && game.players.includes(user.id));
+    const games = allGames.filter(game => gameIsOpen(game)).sort((a, b) => a.time - b.time).map(game => cleanGame(game, user.id));
+    const completedByUser = allGames.filter(game => !game.cancelledAt && game.time <= Date.now() && game.players.includes(user.id));
     const activityStats = { completedGames: completedByUser.length, hostedGames: allGames.filter(game => game.createdBy === user.id).length, courtsPlayed: new Set(completedByUser.map(game => game.courtId)).size };
     return sendJson(res, 200, { games, user, activityStats });
   }
@@ -563,7 +620,7 @@ async function api(req, res, url) {
     let result, queued = 0;
     const status = await updateGames(async games => {
       const game = games.find(item => item.id === recruitMatch[1]);
-      if (!game || game.time <= Date.now()) return 404;
+      if (!game || !gameIsOpen(game)) return 404;
       if (game.createdBy !== user.id) return 403;
       if (!body.enabled) {
         if (game.recruitment) game.recruitment.active = false;
@@ -576,7 +633,7 @@ async function api(req, res, url) {
         game.recruitment = { active: true, round: crypto.randomUUID(), targets, attempted: [] };
         queued = targets.length;
       }
-      result = cleanGame(game);
+      result = cleanGame(game, user.id);
       return 200;
     });
     const messages = { 404: 'Игра уже недоступна', 403: 'Поиск включает только организатор', 409: 'Все места уже заняты', 429: 'Повторное приглашение можно отправить через 30 минут после предыдущего' };
@@ -587,20 +644,112 @@ async function api(req, res, url) {
   const match = url.pathname.match(/^\/api\/games\/([\w-]+)\/(join|leave)$/);
   if (req.method === 'POST' && match) {
     let result;
-    const status = await updateGames(games => {
+    const status = await updateGames(async games => {
       const game = games.find(item => item.id === match[1]);
-      if (!game || game.time <= Date.now()) return 404;
+      if (!game || !gameIsOpen(game)) return 404;
+      const blocks = await readJsonFile(BLOCKS_FILE, {});
+      advanceWaitlist(game, blocks);
       if (match[2] === 'join') {
         if (!game.players.includes(user.id)) {
-          if (game.players.length >= game.capacity) return 409;
+          if (game.players.length + (game.waitlistOffer?.expiresAt > Date.now() ? 1 : 0) >= game.capacity) return 409;
           game.players.push(user.id);
+          game.waitlist = (game.waitlist || []).filter(entry => entry.userId !== user.id);
           if (game.players.length >= game.capacity && game.recruitment) game.recruitment.active = false;
         }
-      } else game.players = game.players.filter(id => id !== user.id);
-      result = cleanGame(game);
+      } else {
+        game.players = game.players.filter(id => id !== user.id);
+        advanceWaitlist(game, blocks);
+      }
+      result = cleanGame(game, user.id);
       return 200;
     });
     if (status !== 200) return sendJson(res, status, { error: status === 409 ? 'Game is full' : 'Game not found' });
+    return sendJson(res, 200, { game: result });
+  }
+
+  const waitlistMatch = url.pathname.match(/^\/api\/games\/([\w-]+)\/waitlist$/);
+  if (req.method === 'POST' && waitlistMatch) {
+    const body = await readBody(req);
+    if (!['join', 'leave'].includes(body.action)) return sendJson(res, 400, { error: 'Некорректное действие с очередью' });
+    let result, status;
+    status = await updateGames(async games => {
+      const game = games.find(item => item.id === waitlistMatch[1]);
+      if (!game || !gameIsOpen(game)) return 404;
+      if (!Array.isArray(game.waitlist)) game.waitlist = [];
+      const blocks = await readJsonFile(BLOCKS_FILE, {});
+      advanceWaitlist(game, blocks);
+      if (body.action === 'join') {
+        if (game.players.includes(user.id) || game.createdBy === user.id) return 409;
+        if (game.players.length + (game.waitlistOffer?.expiresAt > Date.now() ? 1 : 0) < game.capacity) return 409;
+        if (!game.waitlist.some(entry => entry.userId === user.id)) game.waitlist.push({ userId: user.id, joinedAt: Date.now() });
+      } else {
+        game.waitlist = game.waitlist.filter(entry => entry.userId !== user.id);
+        if (game.waitlistOffer?.userId === user.id) game.waitlistOffer = null;
+        advanceWaitlist(game, blocks);
+      }
+      result = cleanGame(game, user.id);
+      return 200;
+    });
+    if (status !== 200) {
+      const message = status === 404 ? 'Игра уже недоступна' : 'Ты уже записан в игру или для очереди нет оснований';
+      return sendJson(res, status, { error: message });
+    }
+    return sendJson(res, 200, { game: result });
+  }
+
+  const offerMatch = url.pathname.match(/^\/api\/games\/([\w-]+)\/offer$/);
+  if (req.method === 'POST' && offerMatch) {
+    const body = await readBody(req);
+    if (typeof body.accept !== 'boolean') return sendJson(res, 400, { error: 'Укажи, принять ли предложение' });
+    let result;
+    const status = await updateGames(async games => {
+      const game = games.find(item => item.id === offerMatch[1]);
+      if (!game || !gameIsOpen(game)) return 404;
+      if (!Array.isArray(game.waitlist)) game.waitlist = [];
+      const blocks = await readJsonFile(BLOCKS_FILE, {});
+      const offer = game.waitlistOffer;
+      const now = Date.now();
+      if (offer?.userId !== user.id || offer.expiresAt <= now) {
+        advanceWaitlist(game, blocks, now);
+        return 409;
+      }
+      if (isBlocked(blocks, user.id, game.createdBy) || game.players.length >= game.capacity) {
+        advanceWaitlist(game, blocks, now);
+        return 409;
+      }
+      if (body.accept) {
+        if (!game.players.includes(user.id)) game.players.push(user.id);
+        game.waitlist = game.waitlist.filter(entry => entry.userId !== user.id);
+        game.waitlistOffer = null;
+        if (game.players.length >= game.capacity && game.recruitment) game.recruitment.active = false;
+        advanceWaitlist(game, blocks, now);
+      } else {
+        game.waitlist = game.waitlist.filter(entry => entry.userId !== user.id);
+        game.waitlistOffer = null;
+        advanceWaitlist(game, blocks, now);
+      }
+      result = cleanGame(game, user.id);
+      return 200;
+    });
+    if (status !== 200) return sendJson(res, status, { error: status === 404 ? 'Игра уже недоступна' : 'Предложение уже недоступно' });
+    return sendJson(res, 200, { game: result });
+  }
+
+  const cancelMatch = url.pathname.match(/^\/api\/games\/([\w-]+)\/cancel$/);
+  if (req.method === 'POST' && cancelMatch) {
+    let result;
+    const status = await updateGames(games => {
+      const game = games.find(item => item.id === cancelMatch[1]);
+      if (!game || !gameIsOpen(game)) return 404;
+      if (game.createdBy !== user.id) return 403;
+      game.cancelledAt = Date.now();
+      game.waitlist = [];
+      game.waitlistOffer = null;
+      if (game.recruitment) game.recruitment.active = false;
+      result = cleanGame(game, user.id);
+      return 200;
+    });
+    if (status !== 200) return sendJson(res, status, { error: status === 403 ? 'Отменить игру может только организатор' : 'Игра уже недоступна' });
     return sendJson(res, 200, { game: result });
   }
 
@@ -646,6 +795,41 @@ async function scanRecruitmentAlerts() {
     }
   } catch (error) { console.error('COURT recruitment scan failed:', error.message); }
   finally { recruitmentScanRunning = false; }
+}
+
+async function scanWaitlistOffers() {
+  if (waitlistScanRunning || !BOT_TOKEN) return;
+  waitlistScanRunning = true;
+  try {
+    const pending = (await readGames()).filter(game => game.waitlistOffer || game.waitlist?.length);
+    for (const item of pending) {
+      const notification = await updateGames(async games => {
+        const game = games.find(current => current.id === item.id);
+        if (!game) return null;
+        const blocks = await readJsonFile(BLOCKS_FILE, {});
+        const offer = advanceWaitlist(game, blocks);
+        if (!offer || offer.deliveryAttemptedAt) return null;
+        offer.deliveryAttemptedAt = Date.now();
+        return { userId: offer.userId, game: cleanGame(game), offerExpiresAt: offer.expiresAt };
+      });
+      if (!notification) continue;
+      const [latestGames, blocks] = await Promise.all([readGames(), readJsonFile(BLOCKS_FILE, {})]);
+      const current = latestGames.find(game => game.id === item.id);
+      if (!current || !gameIsOpen(current) || current.waitlistOffer?.userId !== notification.userId ||
+          current.waitlistOffer.expiresAt <= Date.now() || isBlocked(blocks, notification.userId, current.createdBy)) continue;
+      const when = new Intl.DateTimeFormat('ru-RU', { timeZone: 'Asia/Sakhalin', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(notification.game.time);
+      const until = new Intl.DateTimeFormat('ru-RU', { timeZone: 'Asia/Sakhalin', hour: '2-digit', minute: '2-digit' }).format(notification.offerExpiresAt);
+      try {
+        await sendTelegramMessage(notification.userId, `🏀 В игре ${notification.game.format} освободилось место!\n${COURT_LABELS[notification.game.courtId]}\n${when} (Сахалин).\nМесто зарезервировано за тобой до ${until}. Открой COURT → «Игры» и подтверди вход. Если не подходит, откажись от предложения.`);
+      } catch (error) {
+        console.warn('COURT waitlist delivery failed:', error.message);
+      }
+    }
+  } catch (error) {
+    console.error('COURT waitlist scan failed:', error);
+  } finally {
+    waitlistScanRunning = false;
+  }
 }
 
 async function scanGameReminders() {
@@ -728,6 +912,9 @@ async function startServer() {
     scanRecruitmentAlerts();
     const recruitmentTimer = setInterval(scanRecruitmentAlerts, 15_000);
     recruitmentTimer.unref();
+    scanWaitlistOffers();
+    const waitlistTimer = setInterval(scanWaitlistOffers, 15_000);
+    waitlistTimer.unref();
     courtPlus.start().catch(() => console.warn('COURT Plus: payment setup failed; purchases disabled. Restart to retry.'));
   });
 }
@@ -741,4 +928,4 @@ if (require.main === module && process.argv[2] === '--plus-payments') {
   process.exitCode = 1;
 });
 
-module.exports = { server, scanRecruitmentAlerts, scanGameReminders, migrateLegacyCourtReferences };
+module.exports = { server, scanRecruitmentAlerts, scanWaitlistOffers, scanGameReminders, migrateLegacyCourtReferences };
