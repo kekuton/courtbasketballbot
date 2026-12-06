@@ -31,7 +31,8 @@ const PORT = Number(process.env.PORT || 8080);
 const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
 const MAX_AUTH_AGE = 12 * 60 * 60;
 const COURT_IDS = new Set(['zelenka', 'kristall', 'school8', 'school3']);
-const FORMATS = new Set(['1×1', '3×3', '5×5', 'Броски']);
+const FORMATS = new Set(['1×1', '2×2', '3×3', '4×4', '5×5', 'Броски']);
+const MATCH_CAPACITIES = { '1×1': 2, '2×2': 4, '3×3': 6, '4×4': 8, '5×5': 10 };
 const COURT_LABELS = { zelenka: 'площадка «Зелёнка»', kristall: 'Дворец спорта «Кристалл»', school8: 'площадка СОШ №8', school3: 'площадка СОШ №3' };
 
 function cleanTelegramPhotoUrl(value) {
@@ -657,8 +658,11 @@ async function api(req, res, url) {
   if (req.method === 'POST' && url.pathname === '/api/games') {
     const body = await readBody(req);
     const time = Number(body.time), capacity = Number(body.capacity);
-    if (!COURT_IDS.has(body.courtId) || !FORMATS.has(body.format) || !Number.isInteger(capacity) || capacity < 2 || capacity > 20 ||
-        (body.format === '1×1' && capacity !== 2) || !Number.isFinite(time) || time < Date.now() + 60_000 || time > Date.now() + 30 * 24 * 60 * 60 * 1000) {
+    if (!COURT_IDS.has(body.courtId) || !FORMATS.has(body.format) ||
+        (body.courtId === 'kristall' && ['4×4', '5×5'].includes(body.format)) ||
+        !Number.isInteger(capacity) || capacity < 2 || capacity > 20 ||
+        (MATCH_CAPACITIES[body.format] && capacity !== MATCH_CAPACITIES[body.format]) ||
+        !Number.isFinite(time) || time < Date.now() + 60_000 || time > Date.now() + 30 * 24 * 60 * 60 * 1000) {
       return sendJson(res, 400, { error: 'Invalid game details' });
     }
     const game = { id: crypto.randomUUID(), courtId: body.courtId, time, format: body.format, capacity, createdBy: user.id, players: [user.id], createdAt: Date.now() };

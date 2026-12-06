@@ -216,7 +216,7 @@ test('game court picker selects a court card instead of a dropdown', () => {
     setAttribute(name, value) { if (name === 'aria-pressed') this.pressed = value; }
   }));
   const document = { getElementById: () => input, querySelectorAll: () => options };
-  const ctx = vm.createContext({ courts: options.map(option => ({ id: option.dataset.gameCourt })), document });
+  const ctx = vm.createContext({ courts: options.map(option => ({ id: option.dataset.gameCourt })), document, syncGameFormatOptions() {} });
   vm.runInContext(functionSource('selectGameCourt'), ctx);
 
   vm.runInContext("selectGameCourt('school8')", ctx);
@@ -226,8 +226,10 @@ test('game court picker selects a court card instead of a dropdown', () => {
   assert.equal(input.value, 'school8');
 });
 
-test('1×1 format fixes the game capacity at two players', () => {
-  assert.match(html, /<button>1×1<\/button>/);
+test('game formats set the correct player capacity', () => {
+  assert.match(html, /data-format="1×1"/);
+  assert.match(html, /data-format="2×2"/);
+  assert.match(html, /data-format="4×4"/);
   assert.match(html, /<option>2<\/option>/);
   const capacity = { value: '4', disabled: false };
   const selected = { classList: { remove() {} } };
@@ -237,12 +239,41 @@ test('1×1 format fixes the game capacity at two players', () => {
   });
   vm.runInContext(functionSource('selectGameFormat'), ctx);
 
-  ctx.selectGameFormat({ textContent: '1×1', classList: { add() {} } });
+  ctx.selectGameFormat({ dataset: { format: '1×1' }, textContent: '1×1', classList: { add() {} } });
   assert.equal(capacity.value, '2');
   assert.equal(capacity.disabled, true);
-  ctx.selectGameFormat({ textContent: '5×5', classList: { add() {} } });
+  ctx.selectGameFormat({ dataset: { format: '2×2' }, textContent: '2×2', classList: { add() {} } });
+  assert.equal(capacity.value, '4');
+  ctx.selectGameFormat({ dataset: { format: '3×3' }, textContent: '3×3', classList: { add() {} } });
+  assert.equal(capacity.value, '6');
+  ctx.selectGameFormat({ dataset: { format: '4×4' }, textContent: '4×4', classList: { add() {} } });
+  assert.equal(capacity.value, '8');
+  ctx.selectGameFormat({ dataset: { format: '5×5' }, textContent: '5×5', classList: { add() {} } });
+  assert.equal(capacity.value, '10');
+  assert.equal(capacity.disabled, true);
+  ctx.selectGameFormat({ dataset: { format: 'Броски' }, textContent: 'Броски', classList: { add() {} } });
   assert.equal(capacity.value, '4');
   assert.equal(capacity.disabled, false);
+});
+
+test('court format selector hides formats unavailable at Kristall and falls back to 3×3', () => {
+  const formats = ['1×1', '2×2', '3×3', '4×4', '5×5', 'Броски'].map(format => ({
+    dataset: { format }, hidden: false
+  }));
+  const note = { textContent: '' };
+  const ctx = vm.createContext({
+    selectedGameFormat: '5×5',
+    document: {
+      querySelectorAll: () => formats,
+      getElementById: () => note
+    },
+  });
+  vm.runInContext('function selectGameFormat(button) { selectedGameFormat = button.dataset.format; }', ctx);
+  vm.runInContext(functionSource('syncGameFormatOptions'), ctx);
+  vm.runInContext("syncGameFormatOptions('kristall')", ctx);
+  assert.deepEqual(formats.map(button => button.hidden), [false, false, false, true, true, false]);
+  assert.equal(ctx.selectedGameFormat, '3×3');
+  assert.match(note.textContent, /две площадки/);
 });
 
 test('court details open the matching court chat without changing the global chat entry', () => {

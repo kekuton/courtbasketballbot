@@ -46,7 +46,7 @@ const recruit = (id, gameId, enabled = true) => api(id, `/api/games/${gameId}/re
 const waitlist = (id, gameId, action = 'join') => api(id, `/api/games/${gameId}/waitlist`, 'POST', { action });
 const offer = (id, gameId, accept) => api(id, `/api/games/${gameId}/offer`, 'POST', { accept });
 const confirmation = (id, gameId, action) => api(id, `/api/games/${gameId}/confirmation`, 'POST', { action });
-async function createGame(id = 1, capacity = 4, minutes = 60, format = '3×3') {
+async function createGame(id = 1, capacity = 4, minutes = 60, format = ({ 2: '1×1', 4: '2×2', 6: '3×3', 8: '4×4', 10: '5×5' })[capacity] || 'Броски') {
   const result = await api(id, '/api/games', 'POST', { courtId: 'zelenka', time: Date.now() + minutes * 60_000, capacity, format });
   assert.equal(result.status, 201);
   await app.scanGameConfirmations();
@@ -422,6 +422,25 @@ test('1×1 format is limited to two players and supports two-person games', asyn
   assert.equal(game.format, '1×1');
   assert.equal((await api(2, `/api/games/${game.id}/join`, 'POST', {})).status, 200);
   assert.equal((await api(3, `/api/games/${game.id}/join`, 'POST', {})).status, 409);
+});
+
+test('game formats and player capacity follow court limits', async () => {
+  const time = Date.now() + 150 * 60_000;
+  for (const format of ['4×4', '5×5']) {
+    assert.equal((await api(1, '/api/games', 'POST', { courtId: 'kristall', time, capacity: format === '4×4' ? 8 : 10, format })).status, 400);
+  }
+  assert.equal((await api(1, '/api/games', 'POST', { courtId: 'kristall', time, capacity: 4, format: '3×3' })).status, 400);
+
+  const twoOnTwo = await api(1, '/api/games', 'POST', { courtId: 'kristall', time, capacity: 4, format: '2×2' });
+  const crystalGame = await api(1, '/api/games', 'POST', { courtId: 'kristall', time, capacity: 6, format: '3×3' });
+  assert.equal(twoOnTwo.status, 201);
+  assert.equal(crystalGame.status, 201);
+  assert.equal(crystalGame.game.capacity, 6);
+
+  const fourOnFour = await api(2, '/api/games', 'POST', { courtId: 'school8', time, capacity: 8, format: '4×4' });
+  const fiveOnFive = await api(3, '/api/games', 'POST', { courtId: 'school3', time, capacity: 10, format: '5×5' });
+  assert.equal(fourOnFour.status, 201);
+  assert.equal(fiveOnFive.status, 201);
 });
 
 test('full games have an ordered waitlist with idempotent concurrent joins', async () => {
