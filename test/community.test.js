@@ -393,6 +393,14 @@ test('a released seat is reserved atomically and only the offered player can acc
   assert.equal(stored[0].players.length, stored[0].capacity);
 });
 
+test('organizer summaries distinguish players who have not been asked yet', async () => {
+  const game = await createGame(1, 4, 150);
+  await api(2, `/api/games/${game.id}/join`, 'POST', {});
+
+  const summary = (await api(1, '/api/games')).games[0].confirmationSummary;
+  assert.deepEqual(summary, { confirmed: 0, pending: 0, notRequested: 2, removed: 0, freeSeats: 2, waitlistCount: 0, reservedUntil: null });
+});
+
 test('RSVP requests are stored per game, delivered once and remain visible when Telegram delivery fails', async () => {
   const game = await createGame(1, 4, 150);
   await api(2, `/api/games/${game.id}/join`, 'POST', {});
@@ -408,6 +416,9 @@ test('RSVP requests are stored per game, delivered once and remain visible when 
   assert.equal((await api(2, '/api/games')).games[0].confirmationStatus, 'pending');
   const stored = await read('games.json');
   assert.deepEqual(stored[0].players.map(id => stored[0].confirmations[id].status), ['pending', 'pending', 'pending']);
+  const organizerGame = (await api(1, '/api/games')).games[0];
+  assert.deepEqual(organizerGame.confirmationSummary, { confirmed: 0, pending: 3, notRequested: 0, removed: 0, freeSeats: 1, waitlistCount: 0, reservedUntil: null });
+  assert.equal((await api(2, '/api/games')).games[0].confirmationSummary, null, 'Player summaries stay private to the organizer');
 
   failDelivery = false;
   await app.scanGameConfirmations();
@@ -421,6 +432,42 @@ test('RSVP requests are stored per game, delivered once and remain visible when 
   require.cache[serverPath] = loadedModule;
   await restartedApp.scanGameConfirmations();
   assert.equal(deliveries.length, 2, 'A fresh scheduler instance must honor persisted delivery claims');
+});
+
+test('one persisted 90-minute reminder goes only to participants still pending', async () => {
+  const game = await createGame(1, 4, 150);
+  await api(2, `/api/games/${game.id}/join`, 'POST', {});
+  await api(3, `/api/games/${game.id}/join`, 'POST', {});
+  await app.scanGameConfirmations();
+  await setGameStart(game.id, 110);
+  await app.scanGameConfirmations();
+  assert.deepEqual(deliveries.map(message => message.chat_id).sort(), ['1', '2', '3']);
+
+  await confirmation(1, game.id, 'confirm');
+  await confirmation(3, game.id, 'confirm');
+  const games = await read('games.json');
+  const stored = games.find(item => item.id === game.id);
+  stored.time = Date.now() + 80 * 60_000;
+  stored.confirmations['2'].requestedAt = Date.now() - 30 * 60_000;
+  await write('games.json', games);
+
+  failDelivery = true;
+  await app.scanGameConfirmations();
+  assert.equal(deliveries.length, 4);
+  assert.equal(deliveries[3].chat_id, '2');
+  assert.match(deliveries[3].text, /Напоминание: подтверди участие/);
+  const organizerGame = (await api(1, '/api/games')).games[0];
+  assert.deepEqual(organizerGame.confirmationSummary, { confirmed: 2, pending: 1, notRequested: 0, removed: 0, freeSeats: 1, waitlistCount: 0, reservedUntil: null });
+  failDelivery = false;
+  await app.scanGameConfirmations();
+  assert.equal(deliveries.length, 4, 'The reminder is not repeated on rescan');
+  const serverPath = require.resolve('../server');
+  const loadedModule = require.cache[serverPath];
+  delete require.cache[serverPath];
+  const restartedApp = require('../server');
+  require.cache[serverPath] = loadedModule;
+  await restartedApp.scanGameConfirmations();
+  assert.equal(deliveries.length, 4, 'The reminder claim survives a fresh scheduler instance');
 });
 
 test('confirmation keeps a seat through the one-hour cutoff', async () => {
@@ -463,6 +510,13 @@ test('early RSVP refusal releases the seat to the first eligible waitlisted play
   assert.ok(stored.find(item => item.id === otherGame.id).players.includes('2'), 'Declining this game must not remove the same player from another game');
   await app.scanWaitlistOffers();
   assert.ok((await api(4, '/api/games')).games[0].waitlistOfferExpiresAt > Date.now());
+  const organizerGame = (await api(1, '/api/games')).games.find(item => item.id === game.id);
+  assert.equal(organizerGame.confirmationSummary.removed, 1);
+  assert.ok(organizerGame.confirmationSummary.reservedUntil > Date.now());
+  assert.equal((await offer(4, game.id, true)).status, 200);
+  const filledGame = (await api(1, '/api/games')).games.find(item => item.id === game.id);
+  assert.equal(filledGame.confirmationSummary.freeSeats, 0);
+  assert.equal(filledGame.confirmationSummary.reservedUntil, null);
 });
 
 test('one-hour timeout removes only pending players and immediately advances the waitlist', async () => {

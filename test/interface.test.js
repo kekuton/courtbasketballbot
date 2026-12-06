@@ -18,11 +18,17 @@ function sandbox(telegramInitData = 'signed-test-user') {
   const ctx = vm.createContext({ telegramInitData, courts: [{ id: 'zelenka', short: 'Зелёнка', name: 'Площадка', address: 'Зелёнка', surface: 'Открытая' }, { id: 'kristall', short: 'Кристалл' }], checkedIn: null, playerId: '1', selectedCourtId: 'zelenka', selectedFormat: '3×3', profilePrefs: {}, currentTab: 'map', document: doc, localStorage: { removeItem: key => writes.push(key), setItem: (key, value) => writes.push([key, value]) }, render: () => {}, refreshCourtGame: () => {}, toast: () => {}, updateSubscriptionButton: () => {}, applyActivity: value => applied.push(value), uiIcon: () => '<svg></svg>', console, Date, Set, Math });
   const variables = script.slice(script.indexOf('    let presenceSnapshot='), script.indexOf('    function updatePresence()'));
   vm.runInContext(variables, ctx);
-  for (const name of ['updatePresence', 'syncPresenceControls', 'loadActivity', 'checkIn', 'courtVisual', 'refreshCourtDetail', 'playersNeeded', 'recruitmentControls', 'escapeChat']) vm.runInContext(functionSource(name), ctx);
+  for (const name of ['updatePresence', 'syncPresenceControls', 'loadActivity', 'checkIn', 'courtVisual', 'refreshCourtDetail', 'playersNeeded', 'recruitmentControls', 'formatRsvpCountdown', 'escapeChat']) vm.runInContext(functionSource(name), ctx);
   return { ctx, nodes, writes, applied, run: code => vm.runInContext(code, ctx) };
 }
 
 test('complete application script compiles', () => { new vm.Script(script); });
+
+test('RSVP countdown formats time remaining without storing a timer per game', () => {
+  const s = sandbox();
+  assert.equal(s.run('formatRsvpCountdown(90000, 0)'), 'До дедлайна: 1 мин 30 сек');
+  assert.equal(s.run('formatRsvpCountdown(90000, 90000)'), 'Дедлайн прошёл');
+});
 
 test('first run skips profile onboarding and keeps Telegram identity and manual profile editing', () => {
   assert.doesNotMatch(html, /welcomeModal|welcomeSave|welcomeLater|Соберём твой профиль/);
@@ -420,12 +426,14 @@ test('game cards show waitlist, offer and organizer cancellation actions', () =>
       { id: 'rsvp-pending', courtId: 'zelenka', time: Date.now() + 240_000, format: '3×3', capacity: 4, players: ['3'], createdBy: '3', confirmationStatus: 'pending' },
       { id: 'rsvp-confirmed', courtId: 'zelenka', time: Date.now() + 300_000, format: '3×3', capacity: 4, players: ['3'], createdBy: '3', confirmationStatus: 'confirmed' },
       { id: 'rsvp-expired', courtId: 'zelenka', time: Date.now() + 360_000, format: '3×3', capacity: 4, players: ['1'], createdBy: '1', confirmationStatus: 'expired' },
-      { id: 'rsvp-declined', courtId: 'zelenka', time: Date.now() + 420_000, format: '3×3', capacity: 4, players: ['1'], createdBy: '1', confirmationStatus: 'declined' }
+      { id: 'rsvp-declined', courtId: 'zelenka', time: Date.now() + 420_000, format: '3×3', capacity: 4, players: ['1'], createdBy: '1', confirmationStatus: 'declined' },
+      { id: 'organizer-summary', courtId: 'zelenka', time: Date.now() + 480_000, format: '3×3', capacity: 4, players: ['3', '4'], createdBy: '3', confirmationSummary: { confirmed: 1, pending: 1, notRequested: 0, removed: 1, freeSeats: 0, waitlistCount: 2, reservedUntil: Date.now() + 300_000 } }
     ],
     playerId: '3', telegramInitData: 'signed-test-user', sharedGamesError: false,
     courts: [{ id: 'zelenka', short: 'Зелёнка', address: 'Площадка' }],
-    document: { getElementById: () => holder },
-    Date, Array, Math, escapeChat: String, uiIcon: () => '<svg></svg>', recruitmentControls: () => ''
+    document: { getElementById: () => holder, hidden: false },
+    Date, Array, Math, escapeChat: String, uiIcon: () => '<svg></svg>', recruitmentControls: () => '',
+    formatRsvpCountdown: () => 'До дедлайна: 59 мин 59 сек', startRsvpCountdown: () => {}, stopRsvpCountdown: () => {}
   });
   vm.runInContext(functionSource('renderGames'), ctx);
   ctx.renderGames();
@@ -436,8 +444,10 @@ test('game cards show waitlist, offer and organizer cancellation actions', () =>
   assert.match(holder.innerHTML, /data-cancel-game="owned">Отменить игру/);
   assert.match(holder.innerHTML, /data-confirm-game="rsvp-pending">Подтвердить/);
   assert.match(holder.innerHTML, /data-decline-game="rsvp-pending">Не смогу/);
-  assert.match(holder.innerHTML, /Ожидает подтверждения до/);
+  assert.match(holder.innerHTML, /Ожидает подтверждения · <span data-rsvp-countdown/);
   assert.match(holder.innerHTML, /class="game-join joined" disabled>Иду ✓/);
   assert.match(holder.innerHTML, /Запись снята — участие не подтверждено/);
   assert.match(holder.innerHTML, /Ты отказался от игры/);
+  assert.match(holder.innerHTML, /Подтвердили: 1 · Ждут: 1 · Без запроса: 0 · Отказались\/сняты: 1/);
+  assert.match(holder.innerHTML, /Место в резерве очереди до .*в очереди: 2/);
 });

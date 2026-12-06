@@ -19,6 +19,7 @@ const CHECKIN_TTL = 2 * 60 * 60 * 1000;
 const RECRUIT_COOLDOWN = 30 * 60 * 1000;
 const WAITLIST_OFFER_TTL = 10 * 60 * 1000;
 const RSVP_REQUEST_WINDOW = 2 * 60 * 60 * 1000;
+const RSVP_REMINDER_WINDOW = 90 * 60 * 1000;
 const RSVP_CONFIRMATION_CUTOFF = 60 * 60 * 1000;
 const MAX_PROFILE_COVER_BYTES = 1_000_000;
 const MAX_PROFILE_COVER_WIDTH = 1600;
@@ -273,11 +274,21 @@ function cleanGame(game, userId) {
   const waitlist = Array.isArray(game.waitlist) ? game.waitlist : [];
   const waitlistOffer = game.waitlistOffer?.userId === userId ? game.waitlistOffer : null;
   const reservedSeats = game.waitlistOffer?.expiresAt > Date.now() ? 1 : 0;
-  const confirmationStatus = userId ? game.confirmations?.[userId]?.status || null : null;
+  const confirmations = game.confirmations && typeof game.confirmations === 'object' && !Array.isArray(game.confirmations) ? game.confirmations : {};
+  const confirmationStatus = userId ? confirmations[userId]?.status || null : null;
+  const confirmationSummary = userId === game.createdBy ? {
+    confirmed: game.players.filter(id => confirmations[id]?.status === 'confirmed').length,
+    pending: game.players.filter(id => confirmations[id]?.status === 'pending').length,
+    notRequested: game.players.filter(id => !['confirmed', 'pending'].includes(confirmations[id]?.status)).length,
+    removed: Object.values(confirmations).filter(entry => ['declined', 'expired'].includes(entry?.status)).length,
+    freeSeats: Math.max(0, game.capacity - game.players.length - reservedSeats),
+    waitlistCount: waitlist.length,
+    reservedUntil: reservedSeats ? game.waitlistOffer.expiresAt : null
+  } : null;
   return {
     id: game.id, courtId: game.courtId, time: game.time, format: game.format,
     capacity: game.capacity, players: game.players, createdBy: game.createdBy,
-    confirmationStatus,
+    confirmationStatus, confirmationSummary,
     recruiting: Boolean(game.recruitment?.active && gameIsOpen(game) && game.players.length + reservedSeats < game.capacity),
     recruitAvailableAt: game.lastRecruitAt ? game.lastRecruitAt + RECRUIT_COOLDOWN : 0,
     waitlistCount: waitlist.length,
@@ -912,9 +923,15 @@ function scanGameConfirmations() {
             for (const userId of game.players) {
               let confirmation = game.confirmations[userId];
               if (!confirmation) confirmation = game.confirmations[userId] = { status: 'pending', requestedAt: now };
-              if (confirmation.status !== 'pending' || confirmation.notificationAttemptedAt) continue;
-              confirmation.notificationAttemptedAt = now;
-              notifications.push({ gameId: game.id, userId, blocked: isBlocked(blocks, userId, game.createdBy) });
+              if (confirmation.status !== 'pending') continue;
+              if (!confirmation.notificationAttemptedAt) {
+                confirmation.notificationAttemptedAt = now;
+                notifications.push({ gameId: game.id, userId, blocked: isBlocked(blocks, userId, game.createdBy), kind: 'request' });
+              } else if (game.time - now <= RSVP_REMINDER_WINDOW && !confirmation.reminderAttemptedAt &&
+                  now - (confirmation.requestedAt || confirmation.notificationAttemptedAt) >= 15 * 60 * 1000) {
+                confirmation.reminderAttemptedAt = now;
+                notifications.push({ gameId: game.id, userId, blocked: isBlocked(blocks, userId, game.createdBy), kind: 'reminder' });
+              }
             }
             continue;
           }
@@ -948,11 +965,15 @@ function scanGameConfirmations() {
           continue;
         }
         const when = new Intl.DateTimeFormat('ru-RU', { timeZone: 'Asia/Sakhalin', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(game.time);
-        const deadline = new Intl.DateTimeFormat('ru-RU', { timeZone: 'Asia/Sakhalin', hour: '2-digit', minute: '2-digit' }).format(game.time - RSVP_CONFIRMATION_CUTOFF);
+        const deadline = new Intl.DateTimeFormat('ru-RU', { timeZone: 'Asia/Sakhalin', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(game.time - RSVP_CONFIRMATION_CUTOFF);
+        const minutesToCutoff = Math.max(1, Math.ceil((game.time - Date.now() - RSVP_CONFIRMATION_CUTOFF) / 60_000));
+        const message = notification.kind === 'reminder'
+          ? `⏰ Напоминание: подтверди участие в игре ${game.format}.\n${COURT_LABELS[game.courtId] || 'площадка COURT'} · ${when} (Сахалин).\nДо снятия неподтверждённой записи осталось ${minutesToCutoff} мин. Подтверди в COURT → «Игры» или нажми «Не смогу».`
+          : `🏀 Подтверди участие в игре ${game.format}.\n${COURT_LABELS[game.courtId] || 'площадка COURT'} · ${when} (Сахалин).\nОткрой COURT → «Игры» и выбери «Подтвердить» или «Не смогу». Если не подтвердить до ${deadline}, запись будет снята.`;
         try {
-          await sendTelegramMessage(notification.userId, `🏀 Подтверди участие в игре ${game.format}.\n${COURT_LABELS[game.courtId] || 'площадка COURT'} · ${when} (Сахалин).\nОткрой COURT → «Игры» и выбери «Подтвердить» или «Не смогу». Если не подтвердить до ${deadline}, запись будет снята.`);
+          await sendTelegramMessage(notification.userId, message);
         } catch (error) {
-          console.warn('COURT RSVP notification delivery failed:', error.message);
+          console.warn(`COURT RSVP ${notification.kind} delivery failed:`, error.message);
         }
       }
     } catch (error) {
