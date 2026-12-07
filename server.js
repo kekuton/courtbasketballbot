@@ -203,8 +203,12 @@ async function updateTeams(mutator) {
   return task;
 }
 
+function teamCapacity(team) {
+  return Number.isInteger(team.capacity) && team.capacity >= 2 && team.capacity <= 50 ? team.capacity : 50;
+}
+
 function cleanTeam(team, userId) {
-  return { id: team.id, name: team.name, description: team.description, createdBy: team.createdBy, members: team.members.length, isMember: team.members.includes(userId) };
+  return { id: team.id, name: team.name, description: team.description, createdBy: team.createdBy, members: team.members.length, capacity: teamCapacity(team), isMember: team.members.includes(userId) };
 }
 
 function sakhalinDate(timestamp = Date.now()) {
@@ -794,7 +798,9 @@ async function api(req, res, url) {
     const name = String(body.name || '').trim().slice(0, 32);
     const description = String(body.description || '').trim().slice(0, 160);
     if (name.length < 2) return sendJson(res, 400, { error: 'Название команды должно быть не короче 2 символов' });
-    const team = { id: crypto.randomUUID(), name, description, createdBy: user.id, members: [user.id], createdAt: Date.now() };
+    const capacity = body.capacity === undefined ? 5 : body.capacity;
+    if (!Number.isInteger(capacity) || capacity < 2 || capacity > 50) return sendJson(res, 400, { error: 'Размер команды должен быть целым числом от 2 до 50' });
+    const team = { id: crypto.randomUUID(), name, description, capacity, createdBy: user.id, members: [user.id], createdAt: Date.now() };
     await updateTeams(teams => teams.push(team));
     return sendJson(res, 201, { team: cleanTeam(team, user.id) });
   }
@@ -915,13 +921,13 @@ async function api(req, res, url) {
       const team = teams.find(item => item.id === teamPath[3]);
       if (!team) return 404;
       if (teamPath[4] === 'join') {
-        if (team.members.length >= 50 && !team.members.includes(user.id)) return 409;
+        if (team.members.length >= teamCapacity(team) && !team.members.includes(user.id)) return 409;
         if (!team.members.includes(user.id)) team.members.push(user.id);
       } else team.members = team.members.filter(id => id !== user.id);
       result = cleanTeam(team, user.id);
       return 200;
     });
-    if (status !== 200) return sendJson(res, status, { error: status === 404 ? 'Команда не найдена' : 'В команде уже 50 игроков' });
+    if (status !== 200) return sendJson(res, status, { error: status === 404 ? 'Команда не найдена' : 'Состав команды заполнен' });
     return sendJson(res, 200, { team: result });
   }
 
