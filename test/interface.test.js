@@ -87,6 +87,39 @@ test('profile save sends visibility independently from Telegram contact permissi
   assert.equal(savedBody.archetype, 'Плеймейкер');
 });
 
+test('team profile shows escaped seasonal standings, under-threshold teams and report controls', () => {
+  const myTeam = { id: 'my-team', name: '<img src=x>', createdBy: '1' };
+  const opponent = { id: 'opponent', name: 'Соперники', createdBy: '2' };
+  const panel = { innerHTML: '' }, season = {};
+  const nodes = new Map([['teamRatingPanel', panel], ['teamRatingSeason', season]]);
+  const ctx = vm.createContext({
+    teams: [myTeam, opponent], playerId: '1', teamRatingsData: {
+      season: 2026, seasons: [2026, 2025], today: '2026-03-15', initialElo: 1000, kFactor: 32, minimumMatches: 3,
+      standings: [
+        { teamId: myTeam.id, name: myTeam.name, matches: 1, wins: 1, losses: 0, draws: 0, rating: 1016, eligible: false },
+        { teamId: opponent.id, name: opponent.name, matches: 3, wins: 2, losses: 1, draws: 0, rating: 1000, eligible: true }
+      ]
+    },
+    teamMatchesData: [{
+      id: 'match-id', teamIds: [myTeam.id, opponent.id], teams: [myTeam, opponent], playedOn: '2026-03-15', season: 2026,
+      status: 'disputed', myTeamId: myTeam.id, myReport: { scoreFor: 20, scoreAgainst: 18 }, opponentReported: true,
+      reports: { [myTeam.id]: { scoreFor: 20, scoreAgainst: 18 }, [opponent.id]: { scoreFor: 17, scoreAgainst: 20 } }
+    }],
+    teamRatingSeason: '', document: { getElementById: id => nodes.get(id) || null, querySelectorAll: () => [] },
+    escapeChat: value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;'),
+    newTeamMatchId: () => 'new-match-id', loadTeamRatingData() {}, toast() {}, gamesApi() {}, console
+  });
+  vm.runInContext(functionSource('renderTeamRatingPanel'), ctx);
+  ctx.renderTeamRatingPanel({ after() {} });
+  assert.match(panel.innerHTML, /Турнирная таблица/);
+  assert.match(panel.innerHTML, /Недостаточно матчей/);
+  assert.match(panel.innerHTML, /&lt;img src=x&gt;/);
+  assert.doesNotMatch(panel.innerHTML, /<img src=x>/);
+  assert.match(panel.innerHTML, /data-match-report="match-id"/);
+  assert.match(panel.innerHTML, /Отменить спорный матч/);
+  assert.match(panel.innerHTML, /value="2026-03-15"/);
+});
+
 test('result submission sends winners, every player box score and the selected MVP', async () => {
   const winners = [{ value: '1' }];
   const rows = [

@@ -12,6 +12,7 @@ const PROFILES_FILE = path.join(DATA_DIR, 'profiles.json');
 const BLOCKS_FILE = path.join(DATA_DIR, 'chat-blocks.json');
 const REPORTS_FILE = path.join(DATA_DIR, 'chat-reports.json');
 const TEAMS_FILE = path.join(DATA_DIR, 'teams.json');
+const TEAM_MATCHES_FILE = path.join(DATA_DIR, 'team-matches.json');
 const CHECKINS_FILE = path.join(DATA_DIR, 'checkins.json');
 const SUBSCRIPTIONS_FILE = path.join(DATA_DIR, 'court-subscriptions.json');
 const PROFILE_COVERS_DIR = path.join(DATA_DIR, 'profile-covers');
@@ -26,8 +27,12 @@ const MAX_PLAYER_OVERALL = 99;
 const SEASON_XP_PER_GAME = 100;
 const SEASON_XP_WIN_BONUS = 50;
 const SEASON_XP_PER_LEVEL = 500;
+const INITIAL_TEAM_ELO = 1000;
+const TEAM_ELO_K = 32;
+const TEAM_RATING_MIN_MATCHES = 3;
 const ARCHETYPES = new Set(['Снайпер', 'Плеймейкер', 'Защитник', 'Атлет', 'Универсал']);
 const SEASON_YEAR_FORMATTER = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Sakhalin', year: 'numeric' });
+const SAKHALIN_DATE_FORMATTER = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Sakhalin', year: 'numeric', month: '2-digit', day: '2-digit' });
 const MAX_PROFILE_COVER_BYTES = 1_000_000;
 const MAX_PROFILE_COVER_WIDTH = 1600;
 const MAX_PROFILE_COVER_HEIGHT = 1080;
@@ -200,6 +205,101 @@ async function updateTeams(mutator) {
 
 function cleanTeam(team, userId) {
   return { id: team.id, name: team.name, description: team.description, createdBy: team.createdBy, members: team.members.length, isMember: team.members.includes(userId) };
+}
+
+function sakhalinDate(timestamp = Date.now()) {
+  const parts = Object.fromEntries(SAKHALIN_DATE_FORMATTER.formatToParts(new Date(timestamp)).map(part => [part.type, part.value]));
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
+
+function validateTeamMatchDate(value, now = Date.now()) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== value || value > sakhalinDate(now)) return null;
+  return { playedOn: value, season: Number(value.slice(0, 4)) };
+}
+
+function calculateTeamElo(matches) {
+  const ratingsBySeason = new Map();
+  const snapshots = new Map();
+  const completed = matches.filter(match => match.status === 'confirmed')
+    .sort((a, b) => (a.playedOn < b.playedOn ? -1 : a.playedOn > b.playedOn ? 1 : 0) || a.createdAt - b.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  for (const match of completed) {
+    let ratings = ratingsBySeason.get(match.season);
+    if (!ratings) {
+      ratings = new Map();
+      ratingsBySeason.set(match.season, ratings);
+    }
+    const [teamA, teamB] = match.teamIds;
+    const beforeA = ratings.get(teamA) ?? INITIAL_TEAM_ELO;
+    const beforeB = ratings.get(teamB) ?? INITIAL_TEAM_ELO;
+    const scoreA = match.reports[teamA].scoreFor;
+    const scoreB = match.reports[teamB].scoreFor;
+    const expectedA = 1 / (1 + 10 ** ((beforeB - beforeA) / 400));
+    const actualA = scoreA === scoreB ? 0.5 : scoreA > scoreB ? 1 : 0;
+    const delta = Math.round(TEAM_ELO_K * (actualA - expectedA));
+    const afterA = beforeA + delta;
+    const afterB = beforeB - delta;
+    ratings.set(teamA, afterA);
+    ratings.set(teamB, afterB);
+    snapshots.set(match.id, { [teamA]: { before: beforeA, after: afterA }, [teamB]: { before: beforeB, after: afterB } });
+  }
+  return { ratingsBySeason, snapshots, completed };
+}
+
+function teamStandings(teams, matches, season) {
+  const { ratingsBySeason, snapshots, completed } = calculateTeamElo(matches);
+  const stats = new Map(teams.map(team => [team.id, {
+    teamId: team.id, name: team.name, matches: 0, wins: 0, losses: 0, draws: 0,
+    rating: ratingsBySeason.get(season)?.get(team.id) ?? INITIAL_TEAM_ELO
+  }]));
+  for (const match of completed) {
+    if (match.season !== season) continue;
+    const [teamA, teamB] = match.teamIds;
+    const scoreA = match.reports[teamA].scoreFor;
+    const scoreB = match.reports[teamB].scoreFor;
+    const a = stats.get(teamA), b = stats.get(teamB);
+    if (!a || !b) continue;
+    a.matches++; b.matches++;
+    if (scoreA === scoreB) { a.draws++; b.draws++; }
+    else if (scoreA > scoreB) { a.wins++; b.losses++; }
+    else { a.losses++; b.wins++; }
+    a.rating = snapshots.get(match.id)[teamA].after;
+    b.rating = snapshots.get(match.id)[teamB].after;
+  }
+  return [...stats.values()].map(team => ({ ...team, eligible: team.matches >= TEAM_RATING_MIN_MATCHES }))
+    .sort((a, b) => Number(b.eligible) - Number(a.eligible) || b.rating - a.rating || b.matches - a.matches || b.wins - a.wins || a.name.localeCompare(b.name, 'ru'));
+}
+
+function cleanTeamMatch(match, userId, teamsById) {
+  const teamA = teamsById.get(match.teamIds[0]), teamB = teamsById.get(match.teamIds[1]);
+  const captainIds = [teamA?.createdBy, teamB?.createdBy];
+  const isCaptain = captainIds.includes(userId);
+  if (match.status !== 'confirmed' && match.status !== 'cancelled' && !isCaptain) return null;
+  const clean = {
+    id: match.id, teamIds: match.teamIds,
+    teams: match.teamIds.map(id => ({ id, name: teamsById.get(id)?.name || 'Команда' })),
+    playedOn: match.playedOn, season: match.season, status: match.status,
+    createdAt: match.createdAt, confirmedAt: match.confirmedAt || null
+  };
+  if (match.status === 'confirmed') {
+    clean.score = { [match.teamIds[0]]: match.reports[match.teamIds[0]].scoreFor, [match.teamIds[1]]: match.reports[match.teamIds[1]].scoreFor };
+    clean.eloSnapshot = match.eloSnapshot;
+  } else if (isCaptain) {
+    const myTeamId = teamA?.createdBy === userId ? teamA.id : teamB?.createdBy === userId ? teamB.id : null;
+    clean.myTeamId = myTeamId;
+    clean.myReport = myTeamId && match.reports[myTeamId] ? {
+      scoreFor: match.reports[myTeamId].scoreFor,
+      scoreAgainst: match.reports[myTeamId].scoreAgainst
+    } : null;
+    clean.opponentReported = match.teamIds.some(id => id !== myTeamId && Boolean(match.reports[id]));
+    if (match.status === 'disputed') {
+      clean.reports = Object.fromEntries(match.teamIds.filter(id => match.reports[id]).map(id => [id, {
+        scoreFor: match.reports[id].scoreFor, scoreAgainst: match.reports[id].scoreAgainst
+      }]));
+    }
+  }
+  return clean;
 }
 
 async function readGames() {
@@ -697,6 +797,115 @@ async function api(req, res, url) {
     const team = { id: crypto.randomUUID(), name, description, createdBy: user.id, members: [user.id], createdAt: Date.now() };
     await updateTeams(teams => teams.push(team));
     return sendJson(res, 201, { team: cleanTeam(team, user.id) });
+  }
+
+  if (req.method === 'GET' && url.pathname === '/api/team-ratings') {
+    const teams = await readJsonFile(TEAMS_FILE, []);
+    const matches = await readJsonFile(TEAM_MATCHES_FILE, []);
+    const currentSeason = gameSeasonYear(Date.now());
+    const requestedSeason = url.searchParams.get('season');
+    if (requestedSeason !== null && !/^\d{4}$/.test(requestedSeason)) return sendJson(res, 400, { error: 'Некорректный сезон' });
+    const season = requestedSeason === null ? currentSeason : Number(requestedSeason);
+    const seasons = [...new Set([currentSeason, ...matches.filter(match => match.status === 'confirmed').map(match => match.season)])].sort((a, b) => b - a);
+    return sendJson(res, 200, {
+      season, seasons, today: sakhalinDate(), initialElo: INITIAL_TEAM_ELO, kFactor: TEAM_ELO_K, minimumMatches: TEAM_RATING_MIN_MATCHES,
+      standings: teamStandings(teams, matches, season)
+    });
+  }
+
+  if (req.method === 'GET' && url.pathname === '/api/team-matches') {
+    const requestedSeason = url.searchParams.get('season');
+    if (requestedSeason !== null && !/^\d{4}$/.test(requestedSeason)) return sendJson(res, 400, { error: 'Некорректный сезон' });
+    const [teams, matches] = await Promise.all([readJsonFile(TEAMS_FILE, []), readJsonFile(TEAM_MATCHES_FILE, [])]);
+    const teamsById = new Map(teams.map(team => [team.id, team]));
+    const filtered = matches.filter(match => requestedSeason === null || match.season === Number(requestedSeason))
+      .sort((a, b) => b.playedOn.localeCompare(a.playedOn) || b.createdAt - a.createdAt);
+    return sendJson(res, 200, { matches: filtered.map(match => cleanTeamMatch(match, user.id, teamsById)).filter(Boolean) });
+  }
+
+  if (req.method === 'POST' && url.pathname === '/api/team-matches') {
+    const body = await readBody(req);
+    const id = typeof body.id === 'string' ? body.id : '';
+    const teamId = typeof body.teamId === 'string' ? body.teamId : '';
+    const opponentTeamId = typeof body.opponentTeamId === 'string' ? body.opponentTeamId : '';
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id) ||
+        !teamId || !opponentTeamId || teamId === opponentTeamId ||
+        !Number.isInteger(body.scoreFor) || body.scoreFor < 0 || body.scoreFor > 300 ||
+        !Number.isInteger(body.scoreAgainst) || body.scoreAgainst < 0 || body.scoreAgainst > 300) {
+      return sendJson(res, 400, { error: 'Проверь команды, ID матча и счёт от 0 до 300' });
+    }
+    const suppliedDate = body.playedOn === undefined ? null : validateTeamMatchDate(body.playedOn);
+    if (body.playedOn !== undefined && !suppliedDate) return sendJson(res, 400, { error: 'Укажи корректную дату матча не позднее сегодняшнего дня на Сахалине' });
+    const result = await updateStore(TEAM_MATCHES_FILE, [], async matches => {
+      const teams = await readJsonFile(TEAMS_FILE, []);
+      const team = teams.find(item => item.id === teamId);
+      const opponent = teams.find(item => item.id === opponentTeamId);
+      if (!team || !opponent) return { status: 404 };
+      if (team.createdBy !== user.id) return { status: 403 };
+      if (team.createdBy === opponent.createdBy) return { status: 400 };
+      const teamIds = [teamId, opponentTeamId].sort();
+      const teamsById = new Map(teams.map(item => [item.id, item]));
+      let match = matches.find(item => item.id === id);
+      if (match && (match.teamIds[0] !== teamIds[0] || match.teamIds[1] !== teamIds[1] ||
+          (suppliedDate && suppliedDate.playedOn !== match.playedOn))) return { status: 409 };
+      if (!match) {
+        if (!suppliedDate) return { status: 400 };
+        match = {
+          id, teamIds, playedOn: suppliedDate.playedOn, season: suppliedDate.season,
+          createdAt: Date.now(), status: 'pending', reports: {}, reportHistory: []
+        };
+        matches.push(match);
+      }
+      const previous = match.reports[teamId];
+      if (previous?.scoreFor === body.scoreFor && previous?.scoreAgainst === body.scoreAgainst) {
+        return { status: 200, match: cleanTeamMatch(match, user.id, teamsById), duplicate: true };
+      }
+      if (match.status !== 'pending' && match.status !== 'disputed') return { status: 409 };
+      const now = Date.now();
+      if (!previous || previous.scoreFor !== body.scoreFor || previous.scoreAgainst !== body.scoreAgainst) {
+        match.reportHistory.push({ teamId, userId: user.id, scoreFor: body.scoreFor, scoreAgainst: body.scoreAgainst, submittedAt: now });
+      }
+      match.reports[teamId] = { scoreFor: body.scoreFor, scoreAgainst: body.scoreAgainst, submittedBy: user.id, submittedAt: now };
+      match.updatedAt = now;
+      if (match.reports[teamIds[0]] && match.reports[teamIds[1]]) {
+        const reportA = match.reports[teamIds[0]], reportB = match.reports[teamIds[1]];
+        match.status = reportA.scoreFor === reportB.scoreAgainst && reportA.scoreAgainst === reportB.scoreFor ? 'confirmed' : 'disputed';
+        if (match.status === 'confirmed') {
+          match.confirmedAt = now;
+          const { snapshots } = calculateTeamElo(matches);
+          for (const confirmed of matches) if (confirmed.status === 'confirmed') confirmed.eloSnapshot = snapshots.get(confirmed.id);
+        }
+      } else {
+        match.status = 'pending';
+      }
+      return { status: 200, match: cleanTeamMatch(match, user.id, teamsById), duplicate: false };
+    });
+    if (result.status !== 200) {
+      const messages = { 400: 'Некорректный матч или дата', 403: 'Подтвердить счёт может только создатель своей команды', 404: 'Одна из команд не найдена', 409: 'ID уже относится к другому или закрытому матчу' };
+      return sendJson(res, result.status, { error: messages[result.status] });
+    }
+    return sendJson(res, 200, { match: result.match, duplicate: result.duplicate });
+  }
+
+  const teamMatchCancel = url.pathname.match(/^\/api\/team-matches\/([0-9a-f-]+)\/cancel$/i);
+  if (req.method === 'POST' && teamMatchCancel) {
+    const result = await updateStore(TEAM_MATCHES_FILE, [], async matches => {
+      const match = matches.find(item => item.id === teamMatchCancel[1]);
+      if (!match) return { status: 404 };
+      const teams = await readJsonFile(TEAMS_FILE, []);
+      const teamsById = new Map(teams.map(team => [team.id, team]));
+      if (!match.teamIds.some(teamId => teamsById.get(teamId)?.createdBy === user.id)) return { status: 403 };
+      if (match.status !== 'disputed') return { status: 409 };
+      match.status = 'cancelled';
+      match.cancelledAt = Date.now();
+      match.cancelledBy = user.id;
+      return { status: 200, match: cleanTeamMatch(match, user.id, teamsById) };
+    });
+    if (result.status !== 200) {
+      const messages = { 403: 'Отменить спорный счёт может только создатель одной из команд', 404: 'Матч не найден', 409: 'Можно отменить только спорный результат' };
+      return sendJson(res, result.status, { error: messages[result.status] });
+    }
+    return sendJson(res, 200, { match: result.match });
   }
 
   const teamPath = url.pathname.split('/');

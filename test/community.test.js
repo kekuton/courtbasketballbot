@@ -46,6 +46,17 @@ const recruit = (id, gameId, enabled = true) => api(id, `/api/games/${gameId}/re
 const waitlist = (id, gameId, action = 'join') => api(id, `/api/games/${gameId}/waitlist`, 'POST', { action });
 const offer = (id, gameId, accept) => api(id, `/api/games/${gameId}/offer`, 'POST', { accept });
 const confirmation = (id, gameId, action) => api(id, `/api/games/${gameId}/confirmation`, 'POST', { action });
+async function createTeam(id, name) {
+  const result = await api(id, '/api/teams', 'POST', { name });
+  assert.equal(result.status, 201);
+  return result.team;
+}
+function teamScore(userId, matchId, team, opponent, scoreFor, scoreAgainst, playedOn) {
+  return api(userId, '/api/team-matches', 'POST', {
+    id: matchId, teamId: team.id, opponentTeamId: opponent.id, scoreFor, scoreAgainst,
+    ...(playedOn ? { playedOn } : {})
+  });
+}
 async function createGame(id = 1, capacity = 4, minutes = 60, format = ({ 2: '1×1', 4: '2×2', 6: '3×3', 8: '4×4', 10: '5×5' })[capacity] || 'Броски') {
   const result = await api(id, '/api/games', 'POST', { courtId: 'zelenka', time: Date.now() + minutes * 60_000, capacity, format });
   assert.equal(result.status, 201);
@@ -79,7 +90,7 @@ beforeEach(async () => {
   await app.scanGameConfirmations();
   deliveries = []; failDelivery = false; duringDelivery = null;
   await fs.rm(path.join(dir, 'profile-covers'), { recursive: true, force: true });
-  for (const [file, value] of Object.entries({ 'games.json': [], 'checkins.json': {}, 'court-subscriptions.json': {}, 'profiles.json': {}, 'chat-messages.json': [], 'chat-blocks.json': {}, 'notifications.json': {} })) await write(file, value);
+  for (const [file, value] of Object.entries({ 'games.json': [], 'checkins.json': {}, 'court-subscriptions.json': {}, 'profiles.json': {}, 'chat-messages.json': [], 'chat-blocks.json': {}, 'notifications.json': {}, 'teams.json': [], 'team-matches.json': [] })) await write(file, value);
 });
 after(async () => {
   global.fetch = nativeFetch;
@@ -301,6 +312,129 @@ test('profile cover uploads validate bounded JPEGs and remain available to publi
   assert.equal((await api(717, '/api/profile', 'POST', { cover: 'arena' })).profile.coverImageId, undefined);
   assert.equal((await nativeFetch(base + assetUrl)).status, 404);
   assert.equal((await nativeFetch(base + '/profile-covers/717-../../profiles.json')).status, 404);
+});
+
+test('team match results need independent matching creator reports and keep season archives', async () => {
+  const home = await createTeam(901, 'Север'), away = await createTeam(902, 'Юг');
+  const id = crypto.randomUUID();
+  const first = await teamScore(901, id, home, away, 80, 70, '2025-12-31');
+  assert.equal(first.status, 200);
+  assert.equal(first.match.status, 'pending');
+
+  const opponentView = (await api(902, '/api/team-matches')).matches.find(match => match.id === id);
+  assert.equal(opponentView.status, 'pending');
+  assert.equal(opponentView.myReport, null);
+  assert.equal(opponentView.opponentReported, true);
+  assert.equal(opponentView.score, undefined, 'the first score stays hidden until the other creator reports independently');
+  assert.equal((await api(903, '/api/team-matches')).matches.some(match => match.id === id), false);
+
+  const confirmed = await teamScore(902, id, away, home, 70, 80);
+  assert.equal(confirmed.match.status, 'confirmed');
+  assert.deepEqual(confirmed.match.score, { [home.id]: 80, [away.id]: 70 });
+  assert.equal(confirmed.match.eloSnapshot[home.id].before, 1000);
+  assert.equal(confirmed.match.eloSnapshot[home.id].after, 1016);
+  assert.equal(confirmed.match.eloSnapshot[away.id].after, 984);
+
+  const newYearId = crypto.randomUUID();
+  await teamScore(901, newYearId, home, away, 60, 70, '2026-01-01');
+  const newYear = await teamScore(902, newYearId, away, home, 70, 60);
+  assert.equal(newYear.match.eloSnapshot[home.id].before, 1000, 'the calendar year starts from base Elo');
+  assert.equal(newYear.match.eloSnapshot[away.id].before, 1000);
+  assert.equal(newYear.match.eloSnapshot[away.id].after, 1016);
+
+  const archive = await api(903, '/api/team-ratings?season=2025');
+  assert.ok(archive.seasons.includes(2025));
+  assert.equal(archive.standings.find(team => team.teamId === home.id).matches, 1);
+  assert.equal(archive.standings.find(team => team.teamId === home.id).eligible, false);
+  const newSeason = await api(903, '/api/team-ratings?season=2026');
+  assert.equal(newSeason.standings.find(team => team.teamId === home.id).rating, 984);
+  assert.equal(newSeason.standings.find(team => team.teamId === home.id).matches, 1);
+  assert.equal((await read('team-matches.json')).length, 2, 'confirming a result does not discard its archived season');
+});
+
+test('team score disagreements can be corrected by their reporter or cancelled by either creator', async () => {
+  const home = await createTeam(911, 'Оранжевые'), away = await createTeam(912, 'Зелёные');
+  const correctedId = crypto.randomUUID();
+  await teamScore(911, correctedId, home, away, 50, 41, '2026-03-15');
+  const disagreement = await teamScore(912, correctedId, away, home, 39, 50);
+  assert.equal(disagreement.match.status, 'disputed');
+  assert.equal(disagreement.match.reports[home.id].scoreAgainst, 41);
+  assert.equal(disagreement.match.reports[away.id].scoreFor, 39);
+  const correction = await teamScore(911, correctedId, home, away, 50, 39);
+  assert.equal(correction.match.status, 'confirmed');
+  assert.equal((await read('team-matches.json'))[0].reportHistory.length, 3);
+
+  const cancelledId = crypto.randomUUID();
+  await teamScore(911, cancelledId, home, away, 20, 10, '2026-03-15');
+  assert.equal((await teamScore(912, cancelledId, away, home, 15, 20)).match.status, 'disputed');
+  const cancelled = await api(912, `/api/team-matches/${cancelledId}/cancel`, 'POST', {});
+  assert.equal(cancelled.status, 200);
+  assert.equal(cancelled.match.status, 'cancelled');
+  assert.equal((await api(913, '/api/team-ratings?season=2026')).standings.find(team => team.teamId === home.id).matches, 1);
+});
+
+test('team Elo handles wins, losses, draws, same-day matches and the three-match threshold', async () => {
+  const home = await createTeam(921, 'Быстрые'), away = await createTeam(922, 'Меткие');
+  const scores = [[21, 18], [18, 18], [18, 19]];
+  const snapshots = [];
+  for (const [scoreA, scoreB] of scores) {
+    const id = crypto.randomUUID();
+    await teamScore(921, id, home, away, scoreA, scoreB, '2026-03-15');
+    const result = await teamScore(922, id, away, home, scoreB, scoreA);
+    assert.equal(result.match.status, 'confirmed');
+    snapshots.push(result.match.eloSnapshot);
+  }
+  for (const snapshot of snapshots) assert.equal(snapshot[home.id].after + snapshot[away.id].after, snapshot[home.id].before + snapshot[away.id].before);
+  assert.deepEqual(snapshots.map(snapshot => [snapshot[home.id].before, snapshot[home.id].after, snapshot[away.id].before, snapshot[away.id].after]), [
+    [1000, 1016, 1000, 984], [1016, 1015, 984, 985], [1015, 998, 985, 1002]
+  ]);
+  const standings = await api(923, '/api/team-ratings?season=2026');
+  assert.equal(standings.standings.find(team => team.teamId === home.id).matches, 3);
+  assert.equal(standings.standings.find(team => team.teamId === home.id).eligible, true);
+  assert.equal(standings.standings.find(team => team.teamId === away.id).eligible, true);
+});
+
+test('late confirmation replays immutable results in match-date order', async () => {
+  const home = await createTeam(925, 'Ранние'), away = await createTeam(926, 'Поздние');
+  const laterId = crypto.randomUUID();
+  await teamScore(925, laterId, home, away, 20, 10, '2026-03-20');
+  const later = await teamScore(926, laterId, away, home, 10, 20);
+  assert.equal(later.match.eloSnapshot[home.id].after, 1016);
+
+  const earlierId = crypto.randomUUID();
+  await teamScore(925, earlierId, home, away, 10, 20, '2026-03-01');
+  const earlier = await teamScore(926, earlierId, away, home, 20, 10);
+  assert.equal(earlier.match.eloSnapshot[home.id].after, 984);
+  const records = await read('team-matches.json');
+  assert.equal(records.find(match => match.id === laterId).eloSnapshot[home.id].before, 984);
+  assert.equal(records.find(match => match.id === laterId).eloSnapshot[home.id].after, 1001);
+  assert.equal(records.find(match => match.id === laterId).reports[home.id].scoreFor, 20, 'replay changes snapshots, never accepted scores');
+});
+
+test('team match authorization, server date validation and request-ID retries are race-safe', async () => {
+  const home = await createTeam(931, 'Хозяева'), away = await createTeam(932, 'Гости'), sameOwner = await createTeam(931, 'Вторая команда'), other = await createTeam(934, 'Другие');
+  const id = crypto.randomUUID();
+  assert.equal((await teamScore(931, crypto.randomUUID(), home, sameOwner, 1, 0, '2026-03-15')).status, 400, 'the same creator cannot report both sides');
+  assert.equal((await teamScore(933, id, home, away, 1, 0, '2026-03-15')).status, 403, 'only a team creator can submit for that side');
+  assert.equal((await teamScore(931, crypto.randomUUID(), home, away, 301, 0, '2026-03-15')).status, 400);
+  assert.equal((await teamScore(931, crypto.randomUUID(), home, away, 1, 0, '9999-12-31')).status, 400);
+  assert.equal((await teamScore(931, crypto.randomUUID(), home, away, 1, 0, '2026-02-30')).status, 400);
+
+  const retries = await Promise.all([
+    teamScore(931, id, home, away, 70, 68, '2026-03-15'),
+    teamScore(931, id, home, away, 70, 68, '2026-03-15')
+  ]);
+  assert.ok(retries.every(result => result.status === 200));
+  assert.equal((await teamScore(931, id, home, other, 70, 68, '2026-03-15')).status, 409, 'an idempotency key cannot be reused for another pairing');
+  const confirmations = await Promise.all([
+    teamScore(932, id, away, home, 68, 70),
+    teamScore(932, id, away, home, 68, 70)
+  ]);
+  assert.ok(confirmations.every(result => result.status === 200));
+  assert.ok(confirmations.some(result => result.match.status === 'confirmed'));
+  assert.equal((await read('team-matches.json')).length, 1);
+  assert.equal((await read('team-matches.json'))[0].status, 'confirmed');
+  assert.equal((await teamScore(931, id, home, away, 69, 68)).status, 409, 'confirmed scores cannot be edited');
 });
 
 test('court chats are isolated, validate court IDs and preserve the legacy global chat', async () => {
