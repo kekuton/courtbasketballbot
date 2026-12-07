@@ -61,7 +61,7 @@ test('first run skips profile onboarding and keeps Telegram identity and manual 
 
 test('profile save sends visibility independently from Telegram contact permission', async () => {
   const values = {
-    profileNickname: { value: 'Игрок' }, profilePosition: { value: 'Любая позиция' }, profileLevel: { value: 'Любитель' },
+    profileNickname: { value: 'Игрок' }, profilePosition: { value: 'Любая позиция' }, profileArchetype: { value: 'Плеймейкер' }, profileLevel: { value: 'Любитель' },
     profileHomeCourt: { value: '' }, profileBio: { value: 'Описание' }, profileAvailability: { value: 'Вечером' },
     profileCover: { value: 'lines' }, profileAllowContact: { checked: true }, profileVisibility: { checked: false },
     profileSave: { disabled: false, textContent: '', isConnected: true }
@@ -84,6 +84,61 @@ test('profile save sends visibility independently from Telegram contact permissi
   await ctx.saveSocialProfile();
   assert.equal(savedBody.profileVisibility, 'closed');
   assert.equal(savedBody.allowContact, true);
+  assert.equal(savedBody.archetype, 'Плеймейкер');
+});
+
+test('result submission sends winners, every player box score and the selected MVP', async () => {
+  const winners = [{ value: '1' }];
+  const rows = [
+    { dataset: { playerStatRow: '1' }, querySelectorAll: () => [
+      { dataset: { stat: 'points' }, valueAsNumber: 12 },
+      { dataset: { stat: 'rebounds' }, valueAsNumber: 4 },
+      { dataset: { stat: 'assists' }, valueAsNumber: 3 }
+    ] },
+    { dataset: { playerStatRow: '2' }, querySelectorAll: () => [
+      { dataset: { stat: 'points' }, valueAsNumber: 2 },
+      { dataset: { stat: 'rebounds' }, valueAsNumber: 8 },
+      { dataset: { stat: 'assists' }, valueAsNumber: 1 }
+    ] }
+  ];
+  const card = {
+    querySelectorAll(selector) { return selector === 'input[data-winner]:checked' ? winners : rows; },
+    querySelector: () => ({ value: '1' })
+  };
+  const button = { disabled: false, closest: () => card };
+  let submitted = null;
+  const ctx = vm.createContext({
+    encodeURIComponent, resultCandidates: [{ id: 'game-1' }], playerRating: { overall: 60, wins: 0 },
+    seasonProgress: null, seasonLeaderboard: [], currentTab: 'games',
+    gamesApi: async (route, method, body) => { submitted = body; return { rating: { overall: 61, wins: 1 }, progress: { games: 1 }, seasonLeaderboard: [] }; },
+    renderGames() {}, toast() {}, loadSharedGames() {}
+  });
+  vm.runInContext(functionSource('submitGameResult'), ctx);
+  await ctx.submitGameResult('game-1', button);
+  assert.deepEqual(JSON.parse(JSON.stringify(submitted)), {
+    winnerIds: ['1'], mvpId: '1',
+    playerStats: {
+      '1': { points: 12, rebounds: 4, assists: 3 },
+      '2': { points: 2, rebounds: 8, assists: 1 }
+    }
+  });
+  assert.equal(ctx.resultCandidates.length, 0);
+  assert.equal(ctx.seasonProgress.games, 1);
+});
+
+test('MyPLAYER progress shows season level, box score badges and leaderboard', () => {
+  const ctx = vm.createContext({ Date, escapeChat: String, uiIcon: name => name });
+  vm.runInContext(functionSource('playerProgressMarkup'), ctx);
+  const html = ctx.playerProgressMarkup({
+    season: 2026, games: 3, wins: 2, points: 24, rebounds: 18, assists: 9,
+    mvpAwards: 1, xp: 400, level: 1, levelProgress: 400, xpPerLevel: 500,
+    badges: [{ id: 'sharpshooter', name: 'Снайпер', description: '10+ очков', unlocked: true }]
+  }, [{ rank: 1, name: 'Игрок', archetype: 'Снайпер', level: 2, xp: 600 }]);
+  assert.match(html, /СЕЗОН 2026/);
+  assert.match(html, /400 XP/);
+  assert.match(html, /Снайпер/);
+  assert.match(html, /Игрок/);
+  assert.match(html, /Очков|очков/);
 });
 
 test('profile cover presets and custom image paths are restricted to generated values', () => {
@@ -504,7 +559,9 @@ test('game cards show waitlist, offer and organizer cancellation actions', () =>
   assert.match(holder.innerHTML, /Место в резерве очереди до .*в очереди: 2/);
   assert.match(holder.innerHTML, /data-result-card="finished"/);
   assert.match(holder.innerHTML, /value="3">Победитель/);
-  assert.match(holder.innerHTML, /data-submit-result="finished">Сохранить победителей/);
+  assert.match(holder.innerHTML, /data-stat="points"/);
+  assert.match(holder.innerHTML, /name="mvp-finished"/);
+  assert.match(holder.innerHTML, /data-submit-result="finished">Сохранить результат матча/);
   ctx.games = [];
   ctx.renderGames();
   assert.match(holder.innerHTML, /Нет предстоящих игр/);

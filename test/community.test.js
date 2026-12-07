@@ -140,6 +140,60 @@ test('player OVR starts at 60 and advances once for each recorded win', async ()
   assert.equal((await api(1, '/api/games')).resultCandidates.length, 0);
 });
 
+test('organizer records box scores, MVP, archetype and seasonal MyPLAYER progress', async () => {
+  const game = await createGame(1, 4, 150);
+  assert.equal(game.format, '2×2');
+  for (const id of [2, 3, 4]) assert.equal((await api(id, `/api/games/${game.id}/join`, 'POST', {})).status, 200);
+  await new Promise(resolve => setTimeout(resolve, 25));
+  await setGameStart(game.id, -1);
+  const started = (await read('games.json')).find(item => item.id === game.id);
+  assert.ok(started.time <= Date.now());
+  assert.equal(started.result, undefined);
+  assert.equal((await api(1, '/api/profile', 'POST', { nickname: 'Снайпер', archetype: 'Снайпер' })).status, 200);
+  assert.equal((await api(1, '/api/profile', 'POST', { archetype: 'Читер' })).status, 400);
+
+  const playerStats = {
+    '1': { points: 10, rebounds: 5, assists: 5 },
+    '2': { points: 4, rebounds: 8, assists: 2 },
+    '3': { points: 2, rebounds: 1, assists: 1 },
+    '4': { points: 0, rebounds: 2, assists: 0 }
+  };
+  assert.equal((await api(1, `/api/games/${game.id}/result`, 'POST', { winnerIds: ['1', '2'], mvpId: '1' })).status, 400);
+  const invalidStats = await api(1, `/api/games/${game.id}/result`, 'POST', {
+    winnerIds: ['1', '2'], playerStats: { ...playerStats, '1': { ...playerStats['1'], points: 100 } }, mvpId: '1'
+  });
+  assert.equal(invalidStats.status, 400, JSON.stringify(invalidStats));
+  assert.equal((await api(1, `/api/games/${game.id}/result`, 'POST', {
+    winnerIds: ['1', '2'], playerStats, mvpId: 'outsider'
+  })).status, 400);
+
+  const recorded = await api(1, `/api/games/${game.id}/result`, 'POST', { winnerIds: ['1', '2'], playerStats, mvpId: '1' });
+  assert.equal(recorded.status, 200);
+  const profile = await api(1, '/api/profile');
+  assert.deepEqual(profile.progress, {
+    season: Number(new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Sakhalin', year: 'numeric' }).format(new Date())), games: 1, wins: 1, points: 10, rebounds: 5, assists: 5,
+    mvpAwards: 1, xp: 150, level: 1, levelProgress: 150, xpPerLevel: 500,
+    allTimeGames: 1, allTimeMvpAwards: 1,
+    badges: [
+      { id: 'debut', name: 'Дебют', description: 'Заверши первый матч', unlocked: true },
+      { id: 'sharpshooter', name: 'Снайпер', description: 'Набери 10+ очков за матч', unlocked: true },
+      { id: 'playmaker', name: 'Плеймейкер', description: 'Сделай 5+ передач за матч', unlocked: true },
+      { id: 'rebounder', name: 'На щите', description: 'Возьми 5+ подборов за матч', unlocked: true },
+      { id: 'mvp', name: 'MVP', description: 'Получи награду MVP', unlocked: true }
+    ]
+  });
+  const publicProfile = await api(2, '/api/profiles/1');
+  assert.equal(publicProfile.profile.archetype, 'Снайпер');
+  assert.equal(publicProfile.progress.points, 10);
+  const leaderboard = (await api(3, '/api/games')).seasonLeaderboard;
+  assert.equal(leaderboard[0].name, 'Снайпер');
+  assert.equal(leaderboard[0].xp, 150);
+
+  assert.equal((await api(1, '/api/profile', 'POST', { archetype: 'Снайпер', profileVisibility: 'closed' })).status, 200);
+  assert.equal((await api(2, '/api/profiles/1')).progress, null);
+  assert.ok(!(await api(3, '/api/games')).seasonLeaderboard.some(player => player.name === 'Снайпер'));
+});
+
 test('player OVR caps at 99 and cancelled games do not count as wins', async () => {
   const completed = Array.from({ length: 50 }, (_, index) => ({
     id: `win-${index}`, time: Date.now() - 60_000, players: ['42', '43'], result: { winnerIds: ['42'] }
@@ -148,6 +202,10 @@ test('player OVR caps at 99 and cancelled games do not count as wins', async () 
   await write('games.json', completed);
 
   assert.deepEqual((await api(42, '/api/profile')).rating, { overall: 99, wins: 50 });
+  const progress = (await api(42, '/api/profile')).progress;
+  assert.equal(progress.xp, 7500);
+  assert.equal(progress.level, 16);
+  assert.equal(progress.levelProgress, 0);
 });
 
 test('open shootaround sessions cannot award a match win', async () => {

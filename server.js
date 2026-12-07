@@ -23,6 +23,11 @@ const RSVP_REMINDER_WINDOW = 90 * 60 * 1000;
 const RSVP_CONFIRMATION_CUTOFF = 60 * 60 * 1000;
 const INITIAL_PLAYER_OVERALL = 60;
 const MAX_PLAYER_OVERALL = 99;
+const SEASON_XP_PER_GAME = 100;
+const SEASON_XP_WIN_BONUS = 50;
+const SEASON_XP_PER_LEVEL = 500;
+const ARCHETYPES = new Set(['Снайпер', 'Плеймейкер', 'Защитник', 'Атлет', 'Универсал']);
+const SEASON_YEAR_FORMATTER = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Sakhalin', year: 'numeric' });
 const MAX_PROFILE_COVER_BYTES = 1_000_000;
 const MAX_PROFILE_COVER_WIDTH = 1600;
 const MAX_PROFILE_COVER_HEIGHT = 1080;
@@ -310,6 +315,75 @@ function getPlayerRating(games, userId) {
   return { overall: Math.min(MAX_PLAYER_OVERALL, INITIAL_PLAYER_OVERALL + wins), wins };
 }
 
+function gameSeasonYear(timestamp) {
+  const date = new Date(Number(timestamp));
+  return Number.isFinite(date.getTime()) ? Number(SEASON_YEAR_FORMATTER.format(date)) : 0;
+}
+
+function validGameStat(value) {
+  return Number.isInteger(value) && value >= 0 && value <= 99 ? value : 0;
+}
+
+function getPlayerProgress(games, userId, now = Date.now()) {
+  const season = gameSeasonYear(now);
+  const completed = games.filter(game => !game.cancelledAt && game.status !== 'cancelled' && game.time <= now &&
+    Array.isArray(game.players) && game.players.includes(userId) && Array.isArray(game.result?.winnerIds));
+  const seasonGames = completed.filter(game => gameSeasonYear(game.time) === season);
+  const sumStats = matches => matches.reduce((total, game) => {
+    const stats = game.result?.playerStats?.[userId] || {};
+    total.points += validGameStat(stats.points);
+    total.rebounds += validGameStat(stats.rebounds);
+    total.assists += validGameStat(stats.assists);
+    return total;
+  }, { points: 0, rebounds: 0, assists: 0 });
+  const seasonWins = seasonGames.filter(game => game.result.winnerIds.includes(userId)).length;
+  const seasonStats = sumStats(seasonGames);
+  const mvpAwards = seasonGames.filter(game => game.result?.mvpId === userId).length;
+  const allTimeMvpAwards = completed.filter(game => game.result?.mvpId === userId).length;
+  const xp = seasonGames.length * SEASON_XP_PER_GAME + seasonWins * SEASON_XP_WIN_BONUS;
+  const badges = [
+    { id: 'debut', name: 'Дебют', description: 'Заверши первый матч', unlocked: completed.length >= 1 },
+    { id: 'sharpshooter', name: 'Снайпер', description: 'Набери 10+ очков за матч', unlocked: completed.some(game => validGameStat(game.result?.playerStats?.[userId]?.points) >= 10) },
+    { id: 'playmaker', name: 'Плеймейкер', description: 'Сделай 5+ передач за матч', unlocked: completed.some(game => validGameStat(game.result?.playerStats?.[userId]?.assists) >= 5) },
+    { id: 'rebounder', name: 'На щите', description: 'Возьми 5+ подборов за матч', unlocked: completed.some(game => validGameStat(game.result?.playerStats?.[userId]?.rebounds) >= 5) },
+    { id: 'mvp', name: 'MVP', description: 'Получи награду MVP', unlocked: allTimeMvpAwards > 0 }
+  ];
+  return {
+    season, games: seasonGames.length, wins: seasonWins,
+    ...seasonStats, mvpAwards, xp,
+    level: 1 + Math.floor(xp / SEASON_XP_PER_LEVEL),
+    levelProgress: xp % SEASON_XP_PER_LEVEL,
+    xpPerLevel: SEASON_XP_PER_LEVEL,
+    allTimeGames: completed.length, allTimeMvpAwards,
+    badges: badges.map(badge => ({ ...badge, unlocked: Boolean(badge.unlocked) })),
+  };
+}
+
+function getSeasonLeaderboard(games, profiles, now = Date.now()) {
+  const season = gameSeasonYear(now), standings = new Map();
+  for (const game of games) {
+    if (game.cancelledAt || game.status === 'cancelled' || !Number.isFinite(Number(game.time)) || game.time > now || gameSeasonYear(game.time) !== season ||
+        !Array.isArray(game.players) || !Array.isArray(game.result?.winnerIds)) continue;
+    for (const userId of game.players) {
+      if (profiles[userId]?.profileVisibility === 'closed') continue;
+      const entry = standings.get(userId) || {
+        name: typeof profiles[userId]?.nickname === 'string' && profiles[userId].nickname.trim() ? profiles[userId].nickname.trim() : 'Игрок COURT',
+        archetype: ARCHETYPES.has(profiles[userId]?.archetype) ? profiles[userId].archetype : 'Универсал',
+        games: 0, wins: 0, points: 0, xp: 0
+      };
+      entry.games++;
+      if (game.result.winnerIds.includes(userId)) entry.wins++;
+      entry.points += validGameStat(game.result?.playerStats?.[userId]?.points);
+      entry.xp += SEASON_XP_PER_GAME + (game.result.winnerIds.includes(userId) ? SEASON_XP_WIN_BONUS : 0);
+      standings.set(userId, entry);
+    }
+  }
+  return [...standings.values()]
+    .sort((a, b) => b.xp - a.xp || b.wins - a.wins || b.points - a.points || a.name.localeCompare(b.name, 'ru'))
+    .slice(0, 10)
+    .map((entry, index) => ({ rank: index + 1, ...entry, level: 1 + Math.floor(entry.xp / SEASON_XP_PER_LEVEL) }));
+}
+
 function gameIsOpen(game, now = Date.now()) {
   return game.time > now && !game.cancelledAt && game.status !== 'cancelled';
 }
@@ -483,7 +557,7 @@ async function api(req, res, url) {
     const [profiles, games] = await Promise.all([readJsonFile(PROFILES_FILE, {}), readGames()]);
     const saved = profiles[user.id];
     const profile = saved ? { ...saved, profileVisibility: saved.profileVisibility === 'closed' ? 'closed' : 'open' } : null;
-    return sendJson(res, 200, { profile, photoUrl: user.photoUrl, rating: getPlayerRating(games, user.id) });
+    return sendJson(res, 200, { profile, photoUrl: user.photoUrl, rating: getPlayerRating(games, user.id), progress: getPlayerProgress(games, user.id) });
   }
 
   if (req.method === 'POST' && url.pathname === '/api/profile/cover') {
@@ -505,7 +579,8 @@ async function api(req, res, url) {
     const profile = { nickname: String(body.nickname || '').trim().slice(0, 32), position: String(body.position || '').slice(0, 40), level: String(body.level || '').slice(0, 24), homeCourt: COURT_IDS.has(body.homeCourt) ? body.homeCourt : '' };
     const validPositions = new Set(['Любая позиция', 'Разыгрывающий', 'Атакующий защитник', 'Лёгкий форвард', 'Тяжёлый форвард', 'Центровой']);
     const validLevels = new Set(['Начинающий', 'Любитель', 'Опытный']);
-    if ((profile.position && !validPositions.has(profile.position)) || (profile.level && !validLevels.has(profile.level))) return sendJson(res, 400, { error: 'Проверь данные профиля' });
+    if ((profile.position && !validPositions.has(profile.position)) || (profile.level && !validLevels.has(profile.level)) ||
+        (body.archetype !== undefined && body.archetype !== '' && !ARCHETYPES.has(body.archetype))) return sendJson(res, 400, { error: 'Проверь данные профиля' });
     const saved = await updateStore(PROFILES_FILE, {}, async profiles => {
       const previous = profiles[user.id] || {};
       const interests = ['3×3', '5×5', 'Броски', 'Тренировки', 'Турниры'];
@@ -521,6 +596,7 @@ async function api(req, res, url) {
         catch (error) { if (error.code === 'ENOENT') throw Object.assign(new Error('Загрузи изображение обложки ещё раз'), { status: 400 }); throw error; }
       }
       profiles[user.id] = { ...profile,
+        archetype: body.archetype ?? previous.archetype ?? '',
         bio: String(body.bio ?? previous.bio ?? '').trim().slice(0, 280),
         availability: String(body.availability ?? previous.availability ?? '').trim().slice(0, 80),
         interests: body.interests ? [...new Set(body.interests)].slice(0, 5) : previous.interests || [],
@@ -557,6 +633,7 @@ async function api(req, res, url) {
     return sendJson(res, 200, {
       userId: id, profile: publicProfile,
       rating: getPlayerRating(games, id),
+      progress: isOpen ? getPlayerProgress(games, id) : null,
       teams: isOpen ? teams.filter(t => t.members.includes(id)).map(t => ({ name: t.name, members: t.members.length })) : [],
       plus: isOpen ? await courtPlus.publicStatus(id) : null
     });
@@ -645,14 +722,17 @@ async function api(req, res, url) {
     const completedByUser = allGames.filter(game => !game.cancelledAt && game.time <= Date.now() && game.players.includes(user.id));
     const gamesAwaitingResult = allGames.filter(game => game.createdBy === user.id && game.format !== 'Броски' && !game.cancelledAt && game.status !== 'cancelled' &&
       !game.result && game.time <= Date.now() && Array.isArray(game.players) && game.players.length > 1).sort((a, b) => b.time - a.time);
-    const profiles = gamesAwaitingResult.length ? await readJsonFile(PROFILES_FILE, {}) : {};
+    const profiles = await readJsonFile(PROFILES_FILE, {});
     const resultCandidates = gamesAwaitingResult
       .map(game => ({
         id: game.id, courtId: game.courtId, time: game.time, format: game.format,
         players: game.players.map(playerId => ({ userId: playerId, name: profiles[playerId]?.nickname || `Игрок ${playerId}` }))
       }));
     const activityStats = { completedGames: completedByUser.length, hostedGames: allGames.filter(game => game.createdBy === user.id).length, courtsPlayed: new Set(completedByUser.map(game => game.courtId)).size };
-    return sendJson(res, 200, { games, user, activityStats, rating: getPlayerRating(allGames, user.id), resultCandidates });
+    return sendJson(res, 200, {
+      games, user, activityStats, rating: getPlayerRating(allGames, user.id),
+      progress: getPlayerProgress(allGames, user.id), seasonLeaderboard: getSeasonLeaderboard(allGames, profiles), resultCandidates
+    });
   }
 
   if (req.method === 'POST' && url.pathname === '/api/games') {
@@ -690,13 +770,33 @@ async function api(req, res, url) {
       if (!Array.isArray(game.players) || game.players.length < 2 ||
           winnerIds.length === 0 || winnerIds.length >= game.players.length ||
           winnerIds.some(id => !game.players.includes(id))) return 400;
-      result = { winnerIds, recordedAt: Date.now(), recordedBy: user.id };
+      let playerStats;
+      if (body.playerStats !== undefined) {
+        const rawStats = body.playerStats;
+        if (!rawStats || typeof rawStats !== 'object' || Array.isArray(rawStats) ||
+            Object.keys(rawStats).length !== game.players.length || game.players.some(id => !Object.prototype.hasOwnProperty.call(rawStats, id))) return 400;
+        playerStats = {};
+        for (const id of game.players) {
+          const stats = rawStats[id];
+          if (!stats || typeof stats !== 'object' || Array.isArray(stats) ||
+              Object.keys(stats).length !== 3 || !['points', 'rebounds', 'assists'].every(key => Object.prototype.hasOwnProperty.call(stats, key)) ||
+              !['points', 'rebounds', 'assists'].every(key => Number.isInteger(stats[key]) && stats[key] >= 0 && stats[key] <= 99)) return 400;
+          playerStats[id] = { points: stats.points, rebounds: stats.rebounds, assists: stats.assists };
+        }
+      }
+      if (body.mvpId !== undefined && body.mvpId !== '' && (typeof body.mvpId !== 'string' || !game.players.includes(body.mvpId))) return 400;
+      if (body.mvpId && !playerStats) return 400;
+      result = {
+        winnerIds, ...(playerStats ? { playerStats } : {}),
+        ...(body.mvpId ? { mvpId: body.mvpId } : {}),
+        recordedAt: Date.now(), recordedBy: user.id
+      };
       game.result = result;
       return 200;
     });
     if (status !== 200) {
       const messages = {
-        400: 'Выбери победителей из записанных игроков; должна остаться хотя бы одна проигравшая сторона',
+        400: 'Проверь победителей и статистику: выбери записанных игроков и укажи очки, подборы и передачи от 0 до 99',
         403: 'Результат может отметить только организатор',
         404: 'Игра не найдена или отменена',
         409: 'Результат можно отметить только после баскетбольного матча и только один раз'
@@ -704,7 +804,11 @@ async function api(req, res, url) {
       return sendJson(res, status, { error: messages[status] });
     }
     const allGames = await readGames();
-    return sendJson(res, 200, { result, rating: getPlayerRating(allGames, user.id) });
+    const profiles = await readJsonFile(PROFILES_FILE, {});
+    return sendJson(res, 200, {
+      result, rating: getPlayerRating(allGames, user.id),
+      progress: getPlayerProgress(allGames, user.id), seasonLeaderboard: getSeasonLeaderboard(allGames, profiles)
+    });
   }
 
   const recruitMatch = url.pathname.match(/^\/api\/games\/([\w-]+)\/recruit$/);
