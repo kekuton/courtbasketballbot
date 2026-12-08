@@ -9,6 +9,7 @@ const DATA_FILE = path.join(DATA_DIR, 'games.json');
 const CHAT_FILE = path.join(DATA_DIR, 'chat-messages.json');
 const NOTIFICATIONS_FILE = path.join(DATA_DIR, 'notifications.json');
 const PROFILES_FILE = path.join(DATA_DIR, 'profiles.json');
+const PLAYER_NAMES_FILE = path.join(DATA_DIR, 'player-names.json');
 const BLOCKS_FILE = path.join(DATA_DIR, 'chat-blocks.json');
 const REPORTS_FILE = path.join(DATA_DIR, 'chat-reports.json');
 const TEAMS_FILE = path.join(DATA_DIR, 'teams.json');
@@ -205,6 +206,21 @@ async function updateTeams(mutator) {
 
 function teamCapacity(team) {
   return Number.isInteger(team.capacity) && team.capacity >= 2 && team.capacity <= 50 ? team.capacity : 50;
+}
+
+function playerDisplayName(id, profiles, names = {}) {
+  const nickname = profiles[id]?.nickname;
+  if (typeof nickname === 'string' && nickname.trim()) return nickname.trim();
+  const name = names[id];
+  return typeof name === 'string' && name.trim() ? name.trim() : 'Игрок COURT';
+}
+
+async function rememberPlayerName(user) {
+  const name = typeof user.name === 'string' ? user.name.trim().slice(0, 100) : '';
+  if (!name) return;
+  const saved = await readJsonFile(PLAYER_NAMES_FILE, {});
+  if (saved[user.id] === name) return;
+  await updateStore(PLAYER_NAMES_FILE, {}, names => { names[user.id] = name; });
 }
 
 function cleanTeam(team, userId) {
@@ -558,6 +574,7 @@ async function api(req, res, url) {
   try { user = verifyTelegramInitData(req.headers['x-telegram-init-data']); }
   catch (error) { return sendJson(res, error.status || 401, { error: error.message }); }
 
+  await rememberPlayerName(user);
   if (await courtPlus.api(req, res, url, user)) return;
 
   if (req.method === 'GET' && url.pathname === '/api/activity') {
@@ -937,11 +954,18 @@ async function api(req, res, url) {
     const completedByUser = allGames.filter(game => !game.cancelledAt && game.time <= Date.now() && game.players.includes(user.id));
     const gamesAwaitingResult = allGames.filter(game => game.createdBy === user.id && game.format !== 'Броски' && !game.cancelledAt && game.status !== 'cancelled' &&
       !game.result && game.time <= Date.now() && Array.isArray(game.players) && game.players.length > 1).sort((a, b) => b.time - a.time);
-    const profiles = await readJsonFile(PROFILES_FILE, {});
+    const [profiles, names, checkins, messages] = await Promise.all([
+      readJsonFile(PROFILES_FILE, {}), readJsonFile(PLAYER_NAMES_FILE, {}),
+      readJsonFile(CHECKINS_FILE, {}), readJsonFile(CHAT_FILE, [])
+    ]);
+    const knownNames = {};
+    for (const message of messages) if (message.name) knownNames[message.userId] = message.name;
+    for (const [id, entry] of Object.entries(checkins)) if (entry.name) knownNames[id] = entry.name;
+    Object.assign(knownNames, names);
     const resultCandidates = gamesAwaitingResult
       .map(game => ({
         id: game.id, courtId: game.courtId, time: game.time, format: game.format,
-        players: game.players.map(playerId => ({ userId: playerId, name: profiles[playerId]?.nickname || `Игрок ${playerId}` }))
+        players: game.players.map(playerId => ({ userId: playerId, name: playerDisplayName(playerId, profiles, knownNames) }))
       }));
     const activityStats = { completedGames: completedByUser.length, hostedGames: allGames.filter(game => game.createdBy === user.id).length, courtsPlayed: new Set(completedByUser.map(game => game.courtId)).size };
     return sendJson(res, 200, {
