@@ -769,8 +769,17 @@ html[data-theme=light] .detail-actions button:not(.secondary){color:#fff}
     function teamCard(team,member){
       const capacity=team.capacity??50,full=team.members>=capacity;
       const about=team.description?'<p>'+escapeChat(team.description)+'</p>':'';
-      const actions=member?'<button data-team-share="'+escapeChat(team.id)+'">↗ Пригласить</button><button class="secondary" data-team-leave="'+escapeChat(team.id)+'">Выйти</button>':full?'<button disabled>Состав собран</button>':'<button data-team-join="'+escapeChat(team.id)+'">Вступить</button>';
+      const actions=(member||team.createdBy===playerId?'<button data-team-roster="'+escapeChat(team.id)+'">Состав</button>':'')+(member?'<button data-team-share="'+escapeChat(team.id)+'">↗ Пригласить</button><button class="secondary" data-team-leave="'+escapeChat(team.id)+'">Выйти</button>':full?'<button disabled>Состав собран</button>':'<button data-team-join="'+escapeChat(team.id)+'">Вступить</button>');
       return '<article class="team-card" id="team-'+escapeChat(team.id)+'"><div class="team-card-head"><h4>'+escapeChat(team.name)+'</h4><span class="team-members">🏀 '+team.members+' / '+capacity+'</span></div>'+about+'<div class="team-card-actions">'+actions+'</div></article>';
+    }
+    async function showTeamRoster(id,button){
+      const card=button.closest('.team-card');let panel=card.querySelector('.team-roster');
+      if(panel){panel.remove();button.setAttribute('aria-expanded','false');return}
+      panel=document.createElement('div');panel.className='team-roster';panel.setAttribute('role','status');panel.textContent='Загружаем состав…';card.appendChild(panel);button.disabled=true;button.setAttribute('aria-expanded','true');
+      try{const data=await gamesApi('/api/teams/'+encodeURIComponent(id)+'/members');
+        panel.innerHTML='<h4 style="margin-top:16px">Состав · '+data.members.length+' / '+data.capacity+'</h4>'+data.members.map(member=>'<div class="profile-row"><b>'+escapeChat(member.name)+'</b><small>'+[member.isCreator?'Создатель':'Игрок',member.isYou?'Ты':''].filter(Boolean).join(' · ')+'</small></div>').join('')+(data.members.length?'':'<p>Пока нет участников</p>');
+      }catch(error){panel.textContent=error.message;button.setAttribute('aria-expanded','true')}
+      finally{button.disabled=false}
     }
     function renderTeams(){
       const mine=document.getElementById('myTeams'),browse=document.getElementById('browseTeams');
@@ -781,6 +790,7 @@ html[data-theme=light] .detail-actions button:not(.secondary){color:#fff}
       browse.innerHTML=other.length?other.map(team=>teamCard(team,false)).join(''):'<div class="profile-empty">Пока нет других открытых команд.</div>';
       renderTeamRatingPanel(browse);
       document.querySelectorAll('[data-team-join]').forEach(button=>button.onclick=()=>teamMembership(button.dataset.teamJoin,'join'));
+      document.querySelectorAll('[data-team-roster]').forEach(button=>button.onclick=()=>showTeamRoster(button.dataset.teamRoster,button));
       document.querySelectorAll('[data-team-leave]').forEach(button=>button.onclick=()=>teamMembership(button.dataset.teamLeave,'leave'));
       document.querySelectorAll('[data-team-share]').forEach(button=>button.onclick=()=>shareTeam(button.dataset.teamShare));
       const invitedId=new URLSearchParams(location.search).get('team');

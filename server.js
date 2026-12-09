@@ -931,6 +931,17 @@ async function api(req, res, url) {
     return sendJson(res, 200, { match: result.match });
   }
 
+  const rosterMatch = url.pathname.match(/^\/api\/teams\/([0-9a-f-]+)\/members$/i);
+  if (req.method === 'GET' && rosterMatch) {
+    const teams = await readJsonFile(TEAMS_FILE, []);
+    const team = teams.find(item => item.id === rosterMatch[1]);
+    if (!team) return sendJson(res, 404, { error: 'Команда не найдена' });
+    if (team.createdBy !== user.id && !team.members.includes(user.id)) return sendJson(res, 403, { error: 'Состав доступен участникам команды' });
+    const [profiles, names] = await Promise.all([readJsonFile(PROFILES_FILE, {}), readJsonFile(PLAYER_NAMES_FILE, {})]);
+    return sendJson(res, 200, { name: team.name, capacity: teamCapacity(team),
+      members: team.members.map(id => ({ name: playerDisplayName(id, profiles, names), isCreator: id === team.createdBy, isYou: id === user.id })) });
+  }
+
   const teamPath = url.pathname.split('/');
   if (req.method === 'POST' && teamPath.length === 5 && teamPath[1] === 'api' && teamPath[2] === 'teams' && ['join', 'leave'].includes(teamPath[4])) {
     let result = null;
